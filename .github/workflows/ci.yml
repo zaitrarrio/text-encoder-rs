@@ -53,3 +53,15 @@ jobs:
       # Publishing :cpu/:cuda/:tpu to GHCR is a manual/release step for now;
       # the cuda and tpu images additionally need a CUDA-capable builder
       # (compute-cap arg) and are not built in CI.
+
+  python-client:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install numpy (optional client dependency, exercised in tests)
+        run: pip install numpy
+      - name: Python client tests
+        run: python -m unittest discover -s clients/python/tests -v

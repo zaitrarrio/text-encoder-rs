@@ -1,4 +1,6 @@
-//! DiT-worker-side client.
+//! DiT-worker-side client. Connects to a running encoder service
+//! regardless of its backend (NVIDIA CUDA, GCP TPU, CPU, mock); the client
+//! needs no accelerator locally.
 //!
 //! Lookup order: local in-process LRU -> Redis directly (if configured; the
 //! key is computable from the prompt, no tokenizer needed) -> encoder
@@ -98,8 +100,64 @@ impl EmbeddingClient {
 
     pub fn prefetch(&self, prompt: &str, encoder_id: &str, tenant: &str) -> Result<String> {
         let body = request_json(prompt, encoder_id, tenant);
-        let (_, _, resp) = self.http_post("/v1/prefetch", &body)?;
+        let (_, _, resp) = self.http("POST", "/v1/prefetch", Some(&body))?;
         Ok(String::from_utf8_lossy(&resp).into_owned())
+    }
+
+    /// GET /health as raw JSON (includes the service backend, e.g. "tpu").
+    pub fn health(&self) -> Result<String> {
+        let (status, _, resp) = self.http("GET", "/health", None)?;
+        if status != 200 {
+            return Err(Error::Msg(format!("health check failed: {status}")));
+        }
+        Ok(String::from_utf8_lossy(&resp).into_owned())
+    }
+
+    /// GET /metrics as raw JSON.
+    pub fn metrics(&self) -> Result<String> {
+        let (status, _, resp) = self.http("GET", "/metrics", None)?;
+        if status != 200 {
+            return Err(Error::Msg(format!("metrics failed: {status}")));
+        }
+        Ok(String::from_utf8_lossy(&resp).into_owned())
+    }
+
+    /// Fetch many prompts concurrently; the service micro-batches misses.
+    pub fn get_batch(
+        &self,
+        prompts: &[&str],
+        encoder_id: &str,
+        tenant: &str,
+        pad_to: Option<usize>,
+    ) -> Result<Vec<(Embedding, String)>> {
+        let mut handles = Vec::with_capacity(prompts.len());
+        for prompt in prompts {
+            // Each thread gets its own client sharing the Redis handle;
+            // local LRU is per-thread here, shared cache still applies.
+            let client = EmbeddingClient {
+                host: self.host.clone(),
+                port: self.port,
+                redis: self.redis.clone(),
+                auth_token: self.auth_token.clone(),
+                local: MemoryCache::new(64 * 1024 * 1024),
+            };
+            let (prompt, encoder_id, tenant) = (
+                prompt.to_string(),
+                encoder_id.to_string(),
+                tenant.to_string(),
+            );
+            handles.push(std::thread::spawn(move || {
+                client.get(&prompt, &encoder_id, &tenant, pad_to)
+            }));
+        }
+        let mut out = Vec::with_capacity(handles.len());
+        for h in handles {
+            out.push(
+                h.join()
+                    .map_err(|_| Error::Msg("client worker panicked".into()))??,
+            );
+        }
+        Ok(out)
     }
 
     fn encode_http(
@@ -109,7 +167,7 @@ impl EmbeddingClient {
         tenant: &str,
     ) -> Result<(Vec<u8>, String)> {
         let body = request_json(prompt, encoder_id, tenant);
-        let (status, headers, resp) = self.http_post("/v1/encode", &body)?;
+        let (status, headers, resp) = self.http("POST", "/v1/encode", Some(&body))?;
         if status != 200 {
             return Err(Error::Msg(format!(
                 "encoder service {status}: {}",
@@ -124,22 +182,24 @@ impl EmbeddingClient {
         Ok((resp, source))
     }
 
-    fn http_post(&self, path: &str, body: &str) -> Result<HttpResponse> {
+    fn http(&self, method: &str, path: &str, body: Option<&str>) -> Result<HttpResponse> {
         let mut stream = TcpStream::connect((self.host.as_str(), self.port))?;
         stream.set_read_timeout(Some(Duration::from_secs(120)))?;
         stream.set_nodelay(true)?;
         let mut req = format!(
-            "POST {path} HTTP/1.1\r\nHost: {}:{}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n",
+            "{method} {path} HTTP/1.1\r\nHost: {}:{}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n",
             self.host,
             self.port,
-            body.len()
+            body.map_or(0, |b| b.len())
         );
         if let Some(token) = &self.auth_token {
             req.push_str(&format!("Authorization: Bearer {token}\r\n"));
         }
         req.push_str("\r\n");
         stream.write_all(req.as_bytes())?;
-        stream.write_all(body.as_bytes())?;
+        if let Some(body) = body {
+            stream.write_all(body.as_bytes())?;
+        }
 
         let mut reader = BufReader::new(stream);
         let mut status_line = String::new();

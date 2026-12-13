@@ -249,12 +249,8 @@ mod tests {
 
     #[test]
     fn fp16_and_fp32_roundtrip() {
-        let emb = Embedding::new(
-            2,
-            4,
-            vec![0.0, 1.0, -1.5, 0.3333, 65504.0, 1e-4, -0.0, 2.5],
-        )
-        .unwrap();
+        let emb =
+            Embedding::new(2, 4, vec![0.0, 1.0, -1.5, 0.3333, 65504.0, 1e-4, -0.0, 2.5]).unwrap();
         let (back, _) = unpack_embedding(&pack_embedding(&emb, Dtype::Fp16)).unwrap();
         for (a, b) in emb.data.iter().zip(&back.data) {
             assert!((a - b).abs() <= (a.abs() * 0.001).max(1e-4), "{a} vs {b}");

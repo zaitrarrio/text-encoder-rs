@@ -52,7 +52,8 @@ DiT worker ──local LRU──► hit
 |---|---|
 | `encoder-core` | Std-only core: format, SHA-256 keys, memory/Redis caches, single-flight micro-batching service, mock encoder |
 | `encoder-server` | `text-encoder-server` binary + `bench`; backend selected by env + cargo features |
-| `encoder-client` | DiT-worker client: local LRU → Redis → encoder HTTP |
+| `encoder-client` | Rust DiT-worker client: local LRU → Redis → encoder HTTP |
+| `clients/python` | Python client (sync + async), zero required deps, numpy optional |
 | `encoder-candle` | UMT5/T5 encoder on candle — NVIDIA CUDA, CPU, Metal |
 | `encoder-tpu` | UMT5 encoder on GCP TPU via PJRT/StableHLO (experimental) |
 
@@ -109,7 +110,12 @@ Optional bearer auth via `AUTH_TOKEN`. Full env table in
 [docs/DEPLOY.md](docs/DEPLOY.md); architecture notes in
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-## Client (DiT worker)
+## Clients (DiT workers)
+
+Both clients connect to any backend — CUDA, TPU, CPU, or mock — and need
+no accelerator locally. Lookup order is local LRU → Redis → encoder HTTP.
+
+Rust ([crates/encoder-client](crates/encoder-client/README.md)):
 
 ```rust
 use encoder_client::{redis_cache, EmbeddingClient};
@@ -120,6 +126,19 @@ let client = EmbeddingClient::new("http://encoder-box:8790")?
 client.prefetch(prompt, "umt5-xxl@v1", "default")?;        // at submission
 let (emb, source) = client.get(prompt, "umt5-xxl@v1", "default", Some(512))?;
 // emb: [512, 4096] f32, rows past the prompt zeroed
+```
+
+Python ([clients/python](clients/python/README.md), sync + async, zero
+required dependencies, numpy used when installed):
+
+```python
+from text_encoder_client import EmbeddingClient
+
+client = EmbeddingClient("http://encoder-box:8790",
+                         redis_host="redis-host", auth_token=token)
+client.prefetch(prompt)                    # at submission
+emb = client.get(prompt, pad_to=512)       # [512, 4096] float32
+emb.data, emb.source                       # array, local|redis|hit|miss|coalesced
 ```
 
 ## Status
