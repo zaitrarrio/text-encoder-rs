@@ -23,3 +23,6 @@ artifacts/
 # Local scratch builds
 .scratch/
 **/.scratch/
+
+__pycache__/
+*.pyc
