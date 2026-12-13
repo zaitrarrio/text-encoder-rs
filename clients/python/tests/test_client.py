@@ -186,3 +186,17 @@ class ClientTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MultiEndpointTest(unittest.TestCase):
+    def test_failover_and_round_robin(self):
+        service = FakeService()
+        try:
+            client = EmbeddingClient(
+                ["http://127.0.0.1:9", service.url])  # first endpoint dead
+            emb = client.get("failover prompt")
+            self.assertIn(emb.source, ("miss", "hit"))
+            client2 = EmbeddingClient(f"http://127.0.0.1:9,{service.url}")
+            self.assertEqual(client2.get("failover prompt").source, "hit")
+        finally:
+            service.server.shutdown()

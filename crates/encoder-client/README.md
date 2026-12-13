@@ -13,7 +13,7 @@ encoder-client = { git = "https://github.com/zaitrarrio/text-encoder-rs" }
 ```rust
 use encoder_client::{redis_cache, EmbeddingClient};
 
-let client = EmbeddingClient::new("http://encoder-box:8790")?
+let client = EmbeddingClient::new("http://enc-1:8790,http://enc-2:8790")? // replicas: round-robin + failover
     .with_redis(redis_cache("redis-host", 6379))   // optional direct cache reads
     .with_auth_token(token);                       // if AUTH_TOKEN is set
 

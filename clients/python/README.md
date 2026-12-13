@@ -14,7 +14,8 @@ pip install ./clients/python            # or: pip install "text-encoder-client[n
 from text_encoder_client import EmbeddingClient
 
 client = EmbeddingClient(
-    "http://encoder-box:8790",      # CUDA, TPU, CPU, or mock backend
+    "http://encoder-box:8790",      # or ["http://enc-1:8790", "http://enc-2:8790"]
+                                    # for replica round-robin + failover
     redis_host="redis-host",        # optional: direct shared-cache reads
     auth_token="...",               # if the service sets AUTH_TOKEN
 )

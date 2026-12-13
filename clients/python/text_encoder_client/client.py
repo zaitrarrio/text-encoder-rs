@@ -218,7 +218,7 @@ class EmbeddingClient:
 
     def __init__(
         self,
-        encoder_url: str = "http://127.0.0.1:8790",
+        encoder_url="http://127.0.0.1:8790",
         *,
         redis_host: Optional[str] = None,
         redis_port: int = 6379,
@@ -237,11 +237,24 @@ class EmbeddingClient:
         unreachable or 5xx), "prefer_local" (local before HTTP), or
         "never". Local results write through to Redis + the local LRU
         under the same cache key the service would use."""
-        parsed = urlparse(encoder_url)
-        if parsed.scheme != "http" or not parsed.hostname:
-            raise EncoderError(f"encoder_url must be http://host:port, got {encoder_url!r}")
-        self.host = parsed.hostname
-        self.port = parsed.port or 8790
+        # One URL, a comma-separated list, or a list of URLs. Multiple
+        # endpoints = client-side load balancing across encoder replicas
+        # (round-robin start, failover on connection error / 5xx), so
+        # autoscaling needs no load balancer in front.
+        if isinstance(encoder_url, (list, tuple)):
+            urls = list(encoder_url)
+        else:
+            urls = [u.strip() for u in str(encoder_url).split(",") if u.strip()]
+        self.endpoints = []
+        for url in urls:
+            parsed = urlparse(url)
+            if parsed.scheme != "http" or not parsed.hostname:
+                raise EncoderError(f"encoder_url must be http://host:port, got {url!r}")
+            self.endpoints.append((parsed.hostname, parsed.port or 8790))
+        if not self.endpoints:
+            raise EncoderError("at least one encoder_url is required")
+        self.host, self.port = self.endpoints[0]
+        self._endpoint_rr = 0
         self.auth_token = auth_token
         self.encoder_id = encoder_id
         self.tenant = tenant
@@ -277,18 +290,33 @@ class EmbeddingClient:
 
     # -- HTTP ------------------------------------------------------------
     def _http(self, method: str, path: str, body: Optional[dict] = None):
-        conn = http.client.HTTPConnection(self.host, self.port, timeout=self.timeout)
         headers = {"Content-Type": "application/json"}
         if self.auth_token:
             headers["Authorization"] = f"Bearer {self.auth_token}"
         payload = json.dumps(body).encode() if body is not None else None
-        try:
-            conn.request(method, path, body=payload, headers=headers)
-            resp = conn.getresponse()
-            data = resp.read()
-            return resp.status, {k.lower(): v for k, v in resp.getheaders()}, data
-        finally:
-            conn.close()
+        with self._lock:
+            start = self._endpoint_rr
+            self._endpoint_rr += 1
+        last_error = None
+        for i in range(len(self.endpoints)):
+            host, port = self.endpoints[(start + i) % len(self.endpoints)]
+            conn = http.client.HTTPConnection(host, port, timeout=self.timeout)
+            try:
+                conn.request(method, path, body=payload, headers=headers)
+                resp = conn.getresponse()
+                data = resp.read()
+                result = (resp.status,
+                          {k.lower(): v for k, v in resp.getheaders()}, data)
+                if resp.status < 500 or i == len(self.endpoints) - 1:
+                    return result
+                last_error = EncoderError(f"encoder {host}:{port} -> {resp.status}")
+            except OSError as e:
+                last_error = e
+                if i == len(self.endpoints) - 1:
+                    raise
+            finally:
+                conn.close()
+        raise last_error  # pragma: no cover
 
     def health(self) -> dict:
         status, _, data = self._http("GET", "/health")

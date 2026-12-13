@@ -18,32 +18,44 @@ use std::time::Duration;
 type HttpResponse = (u16, Vec<(String, String)>, Vec<u8>);
 
 pub struct EmbeddingClient {
-    host: String,
-    port: u16,
+    endpoints: Vec<(String, u16)>,
+    rr: std::sync::atomic::AtomicUsize,
     redis: Option<SharedCache>,
     auth_token: Option<String>,
     local: MemoryCache,
 }
 
 impl EmbeddingClient {
-    /// `encoder_url` like "http://encoder-box:8790".
+    /// `encoder_url` like "http://encoder-box:8790", or a comma-separated
+    /// list of replica URLs. Multiple endpoints = client-side load
+    /// balancing (round-robin start, failover on connect error / 5xx), so
+    /// autoscaling needs no load balancer in front.
     pub fn new(encoder_url: &str) -> Result<Self> {
-        let rest = encoder_url.strip_prefix("http://").ok_or_else(|| {
-            Error::Msg(format!(
-                "encoder_url must be http://host:port, got {encoder_url:?}"
-            ))
-        })?;
-        let rest = rest.trim_end_matches('/');
-        let (host, port) = match rest.rsplit_once(':') {
-            Some((h, p)) => (
-                h.to_string(),
-                p.parse().map_err(|_| Error::Msg("bad port".into()))?,
-            ),
-            None => (rest.to_string(), 8790),
-        };
+        let mut endpoints = Vec::new();
+        for url in encoder_url
+            .split(',')
+            .map(str::trim)
+            .filter(|u| !u.is_empty())
+        {
+            let rest = url.strip_prefix("http://").ok_or_else(|| {
+                Error::Msg(format!("encoder_url must be http://host:port, got {url:?}"))
+            })?;
+            let rest = rest.trim_end_matches('/');
+            let endpoint = match rest.rsplit_once(':') {
+                Some((h, p)) => (
+                    h.to_string(),
+                    p.parse().map_err(|_| Error::Msg("bad port".into()))?,
+                ),
+                None => (rest.to_string(), 8790),
+            };
+            endpoints.push(endpoint);
+        }
+        if endpoints.is_empty() {
+            return Err(Error::Msg("at least one encoder_url is required".into()));
+        }
         Ok(Self {
-            host,
-            port,
+            endpoints,
+            rr: std::sync::atomic::AtomicUsize::new(0),
             redis: None,
             auth_token: None,
             local: MemoryCache::new(256 * 1024 * 1024),
@@ -135,8 +147,8 @@ impl EmbeddingClient {
             // Each thread gets its own client sharing the Redis handle;
             // local LRU is per-thread here, shared cache still applies.
             let client = EmbeddingClient {
-                host: self.host.clone(),
-                port: self.port,
+                endpoints: self.endpoints.clone(),
+                rr: std::sync::atomic::AtomicUsize::new(0),
                 redis: self.redis.clone(),
                 auth_token: self.auth_token.clone(),
                 local: MemoryCache::new(64 * 1024 * 1024),
@@ -183,13 +195,41 @@ impl EmbeddingClient {
     }
 
     fn http(&self, method: &str, path: &str, body: Option<&str>) -> Result<HttpResponse> {
-        let mut stream = TcpStream::connect((self.host.as_str(), self.port))?;
+        let start = self.rr.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let mut last_err = None;
+        for i in 0..self.endpoints.len() {
+            let (host, port) = &self.endpoints[(start + i) % self.endpoints.len()];
+            match self.http_once(host, *port, method, path, body) {
+                Ok(resp) if resp.0 < 500 || i == self.endpoints.len() - 1 => return Ok(resp),
+                Ok(resp) => {
+                    last_err = Some(Error::Msg(format!("encoder {host}:{port} -> {}", resp.0)))
+                }
+                Err(e) => {
+                    if i == self.endpoints.len() - 1 {
+                        return Err(e);
+                    }
+                    last_err = Some(e);
+                }
+            }
+        }
+        Err(last_err.unwrap_or_else(|| Error::Msg("no endpoints".into())))
+    }
+
+    fn http_once(
+        &self,
+        host: &str,
+        port: u16,
+        method: &str,
+        path: &str,
+        body: Option<&str>,
+    ) -> Result<HttpResponse> {
+        let mut stream = TcpStream::connect((host, port))?;
         stream.set_read_timeout(Some(Duration::from_secs(120)))?;
         stream.set_nodelay(true)?;
         let mut req = format!(
             "{method} {path} HTTP/1.1\r\nHost: {}:{}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n",
-            self.host,
-            self.port,
+            host,
+            port,
             body.map_or(0, |b| b.len())
         );
         if let Some(token) = &self.auth_token {

@@ -1,0 +1,60 @@
+# Encoder replicas on GPU nodes. Stateless: scale freely, kill freely.
+# Weights come from MODEL_URL (tarball) into /models on first start, or
+# mount a PVC at /models instead and drop the env var.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: text-encoder
+  labels: { app: text-encoder }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: text-encoder }
+  template:
+    metadata:
+      labels: { app: text-encoder }
+    spec:
+      containers:
+        - name: encoder
+          # Build/publish Dockerfile.cuda first; placeholder until then.
+          image: ghcr.io/zaitrarrio/text-encoder-rs:cuda
+          ports:
+            - containerPort: 8790
+          env:
+            - { name: BACKEND, value: "candle" }
+            - { name: DEVICE, value: "cuda" }
+            - { name: MODEL_DIR, value: "/models/umt5-xxl" }
+            - { name: CACHE, value: "redis" }
+            - { name: REDIS_HOST, value: "redis" }
+            - name: AUTH_TOKEN
+              valueFrom:
+                secretKeyRef: { name: text-encoder, key: auth-token }
+            # - { name: MODEL_URL, value: "https://.../umt5-xxl.tar.gz" }
+          resources:
+            limits:
+              nvidia.com/gpu: 1
+            requests:
+              cpu: "2"
+              memory: "16Gi"
+          readinessProbe:
+            httpGet: { path: /health, port: 8790 }
+            periodSeconds: 5
+            # Weight load + CUDA init can take minutes on cold start.
+            failureThreshold: 60
+          livenessProbe:
+            httpGet: { path: /health, port: 8790 }
+            periodSeconds: 30
+          volumeMounts:
+            - { name: models, mountPath: /models }
+      volumes:
+        - name: models
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: text-encoder
+spec:
+  selector: { app: text-encoder }
+  ports:
+    - { port: 8790, targetPort: 8790 }

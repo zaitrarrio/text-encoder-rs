@@ -21,6 +21,7 @@ use crate::format::{pack_embedding, peek_header, Dtype};
 use crate::sha256::sha256_hex;
 use crate::{Encoder, Error, Result};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -90,6 +91,12 @@ pub struct Metrics {
     pub errors: u64,
     pub hit_ms_total: f64,
     pub miss_ms_total: f64,
+    /// Jobs waiting in the micro-batch queue (autoscaling signal).
+    pub queue_depth: u64,
+    /// Distinct prompts currently encoding or writing through.
+    pub in_flight: u64,
+    /// 1 while a batched forward is running on the accelerator.
+    pub encoding: u64,
 }
 
 impl Metrics {
@@ -118,7 +125,8 @@ impl Metrics {
         format!(
             "{{\"hits\":{},\"misses\":{},\"coalesced\":{},\"prefetches\":{},\"batches\":{},\
              \"encoded_prompts\":{},\"errors\":{},\"requests\":{},\"hit_rate\":{:.4},\
-             \"avg_hit_ms\":{:.3},\"avg_miss_ms\":{:.2},\"avg_batch_size\":{:.2}}}",
+             \"avg_hit_ms\":{:.3},\"avg_miss_ms\":{:.2},\"avg_batch_size\":{:.2},\
+             \"queue_depth\":{},\"in_flight\":{},\"encoding\":{}}}",
             self.hits,
             self.misses,
             self.coalesced,
@@ -130,7 +138,10 @@ impl Metrics {
             hit_rate,
             avg_hit,
             avg_miss,
-            avg_batch
+            avg_batch,
+            self.queue_depth,
+            self.in_flight,
+            self.encoding
         )
     }
 }
@@ -176,6 +187,8 @@ pub struct EncoderService {
     flights: Arc<Mutex<HashMap<String, Arc<Flight>>>>,
     queue: Sender<Job>,
     metrics: Arc<Mutex<Metrics>>,
+    queued: Arc<AtomicU64>,
+    encoding: Arc<AtomicBool>,
 }
 
 impl EncoderService {
@@ -196,6 +209,8 @@ impl EncoderService {
             flights: Arc::new(Mutex::new(HashMap::new())),
             queue: tx,
             metrics: Arc::new(Mutex::new(Metrics::default())),
+            queued: Arc::new(AtomicU64::new(0)),
+            encoding: Arc::new(AtomicBool::new(false)),
         });
         let worker = service.clone();
         std::thread::Builder::new()
@@ -212,7 +227,11 @@ impl EncoderService {
     }
 
     pub fn metrics(&self) -> Metrics {
-        self.metrics.lock().unwrap().clone()
+        let mut m = self.metrics.lock().unwrap().clone();
+        m.queue_depth = self.queued.load(Ordering::Relaxed);
+        m.in_flight = self.flights.lock().unwrap().len() as u64;
+        m.encoding = self.encoding.load(Ordering::Relaxed) as u64;
+        m
     }
 
     pub fn get_or_encode(
@@ -259,6 +278,7 @@ impl EncoderService {
         if leader {
             self.metrics.lock().unwrap().misses += 1;
             let token_ids = encoder.tokenize(prompt)?;
+            self.queued.fetch_add(1, Ordering::Relaxed);
             self.queue
                 .send(Job {
                     key: key.clone(),
@@ -332,6 +352,7 @@ impl EncoderService {
                     Err(_) => break,
                 }
             }
+            self.queued.fetch_sub(jobs.len() as u64, Ordering::Relaxed);
             self.run_batch(jobs);
         }
     }
@@ -350,7 +371,10 @@ impl EncoderService {
             };
             let batch: Vec<Vec<u32>> = group.iter().map(|j| j.token_ids.clone()).collect();
             let t0 = Instant::now();
-            match encoder.encode_batch(&batch) {
+            self.encoding.store(true, Ordering::Relaxed);
+            let encoded = encoder.encode_batch(&batch);
+            self.encoding.store(false, Ordering::Relaxed);
+            match encoded {
                 Ok(embeddings) => {
                     let encode_ms = t0.elapsed().as_secs_f64() * 1000.0;
                     {

@@ -1,0 +1,34 @@
+# Scale encoder replicas on queue depth (see docs/AUTOSCALING.md).
+# KEDA metrics-api scaler reads /metrics JSON; target is average
+# queue_depth per replica <= 16 (half a micro-batch).
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: text-encoder
+spec:
+  scaleTargetRef:
+    name: text-encoder
+  minReplicaCount: 1   # scale-to-zero cold start is minutes; keep 1 warm
+  maxReplicaCount: 8
+  pollingInterval: 15
+  cooldownPeriod: 300  # scale down slow: GPU replicas are slow to warm
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleUp:
+          stabilizationWindowSeconds: 0
+          policies:
+            - { type: Percent, value: 100, periodSeconds: 60 }
+        scaleDown:
+          stabilizationWindowSeconds: 300
+          policies:
+            - { type: Pods, value: 1, periodSeconds: 120 }
+  triggers:
+    - type: metrics-api
+      metadata:
+        url: "http://text-encoder:8790/metrics"
+        valueLocation: "queue_depth"
+        targetValue: "16"
+        # Sum queue depth across replicas is approximated by the Service
+        # endpoint sample; for exactness scrape per-pod via Prometheus
+        # and use the prometheus scaler with sum(queue_depth).
