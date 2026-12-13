@@ -1,0 +1,153 @@
+# Deploying text-encoder-rs
+
+One dedicated encoder box keeps the text model (UMT5-XXL by default)
+resident on its own GPU/TPU, a shared Redis holds prompt embeddings, and
+DiT workers fetch embeddings instead of loading a text encoder. That
+frees 6–11 GB of VRAM on every primary GPU and removes encoder
+offload/swap latency from the generation path. Encoding is ~0.5 s of a
+multi-second generation, so the encoder box is deliberately modest
+hardware — spend on DiT GPUs first.
+
+## Targets compared
+
+Prices move constantly on all three; treat the cost column as shape
+only and **check current pricing** before committing.
+
+| | RunPod | Vast.ai | GCP TPU |
+|---|---|---|---|
+| Hardware | 24 GB NVIDIA (RTX 4090 / 3090 / L4) | 24 GB NVIDIA marketplace (3090/4090 class) | TPU v6e-1 (or v5litepod-1) |
+| Image | `ghcr.io/zaitrarrio/text-encoder-rs:cuda` | `ghcr.io/zaitrarrio/text-encoder-rs:cuda` | `ghcr.io/zaitrarrio/text-encoder-rs:tpu` |
+| Backend | `BACKEND=candle DEVICE=cuda` | `BACKEND=candle DEVICE=cuda` | `BACKEND=tpu` (PJRT, host `libtpu.so`) |
+| Endpoint | `https://<pod-id>-8790.proxy.runpod.net` | `http://<public-ip>:<mapped-port>` | `http://<tpu-vm-ip>:8790` inside your VPC |
+| When to choose | Default choice: simple pods, network volumes for weights, predictable-ish supply | Cheapest 24 GB cards; you accept marketplace reliability | You already have GCP TPU quota/commitments, or DiT workers live in the same VPC |
+| Cost shape | Hourly pod rate; check current | Hourly marketplace rate, usually lowest; check current | Hourly TPU VM rate, Spot/flex-start cheaper; check current. Bills until deleted |
+| Main risk | API surface mid-migration (REST v2); proxy URL is public | Host can disappear; env visible in instance config | Quota not granted by default; runtime/flex-start vary by zone |
+| Guide | [deploy/runpod/](../deploy/runpod/README.md) | [deploy/vast/](../deploy/vast/README.md) | [deploy/gcp-tpu/](../deploy/gcp-tpu/README.md) |
+
+Local dev / CPU-only: `docker compose up --build` (Redis + `:cpu` image,
+mock backend by default). The `:cpu` image also runs candle on CPU with
+`BACKEND=candle DEVICE=cpu` if you have weights and patience.
+
+Images are placeholders until published. Build and push manually:
+
+```bash
+docker build -f Dockerfile.cpu  -t ghcr.io/zaitrarrio/text-encoder-rs:cpu  .
+docker build -f Dockerfile.cuda -t ghcr.io/zaitrarrio/text-encoder-rs:cuda .
+# match the target GPU: 86=3090/A10, 89=4090/L4 (default), 90=H100
+docker build -f Dockerfile.tpu  -t ghcr.io/zaitrarrio/text-encoder-rs:tpu  .
+docker push ghcr.io/zaitrarrio/text-encoder-rs:cpu   # etc.
+```
+
+CI builds the cpu image and runs fmt/clippy/test on default features; the
+`cuda` feature needs nvcc and the `tpu` feature needs the PJRT toolchain,
+so those compile in their Dockerfiles, not in CI.
+
+## Weights and artifacts
+
+Weights are **not baked into any image** (~11 GB for UMT5-XXL bf16).
+Provide them one of two ways:
+
+1. Mount a volume at `MODEL_DIR` (default `/models`; `TPU_ARTIFACT_DIR`,
+   default `/artifacts`, on TPU) containing safetensors + tokenizer
+   (or compiled PJRT artifacts).
+2. Set `MODEL_URL` to a `.tar`/`.tar.gz` URL; the entrypoint
+   (`deploy/entrypoint.sh`) downloads and extracts it on first start if
+   the directory is empty. `MODEL_URL_SHA256` optionally verifies it.
+
+Size disks for image + weights + headroom: 40 GB is the default in the
+deploy scripts.
+
+## Shared environment
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `PORT` | `8790` | Listen port |
+| `BACKEND` | `mock` | `mock` \| `candle` \| `tpu` |
+| `DEVICE` | — | candle device: `cpu` \| `cuda` \| `cuda:N` \| `metal` |
+| `MODEL_DIR` | `/models` in images | safetensors dir/file (candle) |
+| `TOKENIZER_PATH` | — | tokenizer file if not inside `MODEL_DIR` |
+| `CONFIG_PATH` | — | optional HF `config.json` |
+| `DTYPE` | `bf16` in cuda image | `bf16` \| `f32` |
+| `TPU_ARTIFACT_DIR` | `/artifacts` in tpu image | compiled PJRT artifacts |
+| `PJRT_PLUGIN_PATH` | `/lib/libtpu.so` | host libtpu, bind-mounted on TPU VMs |
+| `ENCODER_ID` | `umt5-xxl@v1` | versioned encoder id; namespaces the cache |
+| `CACHE` | `memory` | `memory` \| `redis` |
+| `REDIS_HOST` / `REDIS_PORT` | — / `6379` | shared embedding cache |
+| `AUTH_TOKEN` | — | bearer token; **required** anywhere reachable |
+| `BATCH_WINDOW_MS` | `10` | micro-batch collection window |
+| `MAX_BATCH` | `32` | max prompts per batched forward |
+| `TTL_S` | `3600` | cache entry TTL |
+| `MOCK_LATENCY_MS` | — | simulated encode latency (mock backend) |
+| `MODEL_URL` / `MODEL_URL_SHA256` | — | entrypoint weight download (see above) |
+
+Routes: `POST /v1/encode`, `POST /v1/prefetch`, `GET /health`,
+`GET /metrics`.
+
+## Redis placement
+
+Put Redis **near the DiT workers** — same LAN/AZ ideally. Workers read
+it on every cache hit, which is the hot path; the encoder only writes
+through on misses and serves prefetch/encode calls, so the encoder box
+can be farther away (a marketplace host, another region) without hurting
+hit latency. Redis is a disposable cache: no persistence,
+`allkeys-lru`, sized to your prompt working set (compose defaults to
+8 GB; a trimmed embedding is ~0.2–0.5 MiB, so 8 GB holds tens of
+thousands of prompts). If Redis is unreachable from the encoder, run
+`CACHE=memory` and accept per-box caching — fine for one encoder, wrong
+for a fleet.
+
+## Sizing
+
+At ~0.4 s per unbatched encode (less per prompt under micro-batching),
+one encoder GPU serves roughly **20 FastWan-class few-step DiT workers**
+doing ~8 s generations with all-unique prompts, or **hundreds of
+standard 30–50-step workers**. Cache hits and prefetch-at-submission
+raise the effective ratio further; the negative prompt is a permanent
+hit. Run two encoder replicas for availability once the fleet depends
+on it — they are stateless apart from the shared cache, so this is cheap
+insurance against the one new single point of failure. Watch
+`/metrics` (hit rate, avg miss latency, avg batch size) to decide when
+to add a replica: rising miss latency with a healthy hit rate means
+queueing on the batch stream.
+
+## Security
+
+- **`AUTH_TOKEN` everywhere the port is reachable.** RunPod proxy URLs
+  and Vast mapped ports are public; GCP 8790 must be firewalled to the
+  DiT worker network only. All deploy scripts refuse to run without a
+  token. Use a long random, service-scoped token and rotate it when an
+  instance is destroyed (env vars are visible in Vast instance config
+  and GCP instance metadata).
+- **Embeddings are sensitive.** They are partially invertible toward the
+  prompt. Keep tenant namespacing on if prompts are private, don't share
+  a Redis across trust boundaries, and put AUTH + TLS on Redis if it is
+  reachable over a public network.
+- Embeddings are only shareable within an encoder family (all Wan
+  variants share UMT5; LTX T5 / Hunyuan / H3 are different spaces).
+  `ENCODER_ID` versioning namespaces the cache accordingly — bump it
+  when weights or tokenizer change.
+
+## Health and metrics checks
+
+```bash
+curl -s http://<encoder>:8790/health
+curl -s -H "Authorization: Bearer $AUTH_TOKEN" http://<encoder>:8790/metrics
+```
+
+First boot is slow everywhere (image pull + ~11 GB weights + model
+load; PJRT load/compile on TPU) — image healthchecks carry 120–180 s
+start periods for this. If `/health` never comes up, check container
+logs first: bad `MODEL_URL`, missing tokenizer files, unreachable
+`REDIS_HOST` with `CACHE=redis`, and (TPU) missing `/lib/libtpu.so` or
+accel devices are the usual causes.
+
+## Honest status
+
+These deployment files were written and statically validated (shell
+syntax, JSON, compose structure) but **not tested against live RunPod,
+Vast, or GCP accounts** in the session that produced them, and the
+`ghcr.io/zaitrarrio/text-encoder-rs:{cpu,cuda,tpu}` images are
+placeholders until built and published. Platform surfaces move —
+RunPod's REST v2 migration, Vast search-query fields, GCP runtime
+versions and flex-start availability — so verify against current docs
+on first use and expect small fixes.

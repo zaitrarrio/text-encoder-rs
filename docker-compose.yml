@@ -1,0 +1,82 @@
+# Local dev: Redis embedding cache + encoder service (CPU image, mock backend
+# by default). For real weights set BACKEND=candle DEVICE=cpu and drop
+# safetensors + tokenizer into the `models` volume, or set MODEL_URL.
+#
+#   docker compose up --build
+#   curl -s localhost:8790/health
+services:
+  redis:
+    image: redis:7-alpine
+    # Cache is disposable: no persistence, LRU eviction under memory pressure.
+    command: redis-server --save '' --appendonly no --maxmemory 8gb --maxmemory-policy allkeys-lru
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  encoder:
+    build:
+      context: .
+      dockerfile: Dockerfile.cpu
+    image: ghcr.io/zaitrarrio/text-encoder-rs:cpu
+    environment:
+      PORT: "8790"
+      BACKEND: "${BACKEND:-mock}"
+      DEVICE: "${DEVICE:-cpu}"
+      MODEL_DIR: /models
+      MODEL_URL: "${MODEL_URL:-}"
+      CACHE: redis
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      AUTH_TOKEN: "${AUTH_TOKEN:-}"
+      BATCH_WINDOW_MS: "${BATCH_WINDOW_MS:-10}"
+      MAX_BATCH: "${MAX_BATCH:-32}"
+    ports:
+      - "8790:8790"
+    volumes:
+      - models:/models
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  # GPU variant (needs nvidia-container-toolkit on the host). Uncomment and
+  # comment out the cpu `encoder` service above, or run as a second service
+  # on a different host port.
+  #
+  # encoder-gpu:
+  #   build:
+  #     context: .
+  #     dockerfile: Dockerfile.cuda
+  #     args:
+  #       CUDA_COMPUTE_CAP: "89"   # 86=3090/A10, 89=4090/L4, 90=H100
+  #   image: ghcr.io/zaitrarrio/text-encoder-rs:cuda
+  #   environment:
+  #     PORT: "8790"
+  #     BACKEND: candle
+  #     DEVICE: cuda
+  #     MODEL_DIR: /models
+  #     MODEL_URL: "${MODEL_URL:-}"
+  #     CACHE: redis
+  #     REDIS_HOST: redis
+  #     REDIS_PORT: "6379"
+  #     AUTH_TOKEN: "${AUTH_TOKEN:-}"
+  #   ports:
+  #     - "8790:8790"
+  #   volumes:
+  #     - models:/models
+  #   depends_on:
+  #     redis:
+  #       condition: service_healthy
+  #   deploy:
+  #     resources:
+  #       reservations:
+  #         devices:
+  #           - driver: nvidia
+  #             count: 1
+  #             capabilities: [gpu]
+
+volumes:
+  models:

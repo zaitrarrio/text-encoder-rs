@@ -1,0 +1,185 @@
+//! DiT-worker-side client.
+//!
+//! Lookup order: local in-process LRU -> Redis directly (if configured; the
+//! key is computable from the prompt, no tokenizer needed) -> encoder
+//! service HTTP (which checks the shared cache again, encodes on miss, and
+//! returns the embedding inline). The primary GPU never loads a text model.
+
+use encoder_core::cache::SharedCache;
+use encoder_core::json;
+use encoder_core::{cache_key, unpack_embedding, Cache, Embedding, Error, MemoryCache, Result};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
+use std::sync::Arc;
+use std::time::Duration;
+
+type HttpResponse = (u16, Vec<(String, String)>, Vec<u8>);
+
+pub struct EmbeddingClient {
+    host: String,
+    port: u16,
+    redis: Option<SharedCache>,
+    auth_token: Option<String>,
+    local: MemoryCache,
+}
+
+impl EmbeddingClient {
+    /// `encoder_url` like "http://encoder-box:8790".
+    pub fn new(encoder_url: &str) -> Result<Self> {
+        let rest = encoder_url.strip_prefix("http://").ok_or_else(|| {
+            Error::Msg(format!(
+                "encoder_url must be http://host:port, got {encoder_url:?}"
+            ))
+        })?;
+        let rest = rest.trim_end_matches('/');
+        let (host, port) = match rest.rsplit_once(':') {
+            Some((h, p)) => (
+                h.to_string(),
+                p.parse().map_err(|_| Error::Msg("bad port".into()))?,
+            ),
+            None => (rest.to_string(), 8790),
+        };
+        Ok(Self {
+            host,
+            port,
+            redis: None,
+            auth_token: None,
+            local: MemoryCache::new(256 * 1024 * 1024),
+        })
+    }
+
+    pub fn with_redis(mut self, redis: SharedCache) -> Self {
+        self.redis = Some(redis);
+        self
+    }
+
+    pub fn with_auth_token(mut self, token: impl Into<String>) -> Self {
+        self.auth_token = Some(token.into());
+        self
+    }
+
+    /// Returns (embedding, source) where source is
+    /// "local" | "redis" | "hit" | "miss" | "coalesced".
+    /// `pad_to` zero-pads rows to the DiT's expected text length (512).
+    pub fn get(
+        &self,
+        prompt: &str,
+        encoder_id: &str,
+        tenant: &str,
+        pad_to: Option<usize>,
+    ) -> Result<(Embedding, String)> {
+        let key = cache_key(encoder_id, tenant, prompt);
+        let mut source = "local".to_string();
+        let mut blob = self.local.get(&key)?;
+        if blob.is_none() {
+            if let Some(redis) = &self.redis {
+                blob = redis.get(&key)?;
+                source = "redis".to_string();
+            }
+        }
+        let blob = match blob {
+            Some(b) => b,
+            None => {
+                let (b, s) = self.encode_http(prompt, encoder_id, tenant)?;
+                source = s;
+                b
+            }
+        };
+        self.local.set(&key, &blob, Duration::from_secs(3600))?;
+        let (mut emb, _) = unpack_embedding(&blob)?;
+        if let Some(pad) = pad_to {
+            if emb.tokens < pad {
+                emb.data.resize(pad * emb.dim, 0.0);
+                emb.tokens = pad;
+            }
+        }
+        Ok((emb, source))
+    }
+
+    pub fn prefetch(&self, prompt: &str, encoder_id: &str, tenant: &str) -> Result<String> {
+        let body = request_json(prompt, encoder_id, tenant);
+        let (_, _, resp) = self.http_post("/v1/prefetch", &body)?;
+        Ok(String::from_utf8_lossy(&resp).into_owned())
+    }
+
+    fn encode_http(
+        &self,
+        prompt: &str,
+        encoder_id: &str,
+        tenant: &str,
+    ) -> Result<(Vec<u8>, String)> {
+        let body = request_json(prompt, encoder_id, tenant);
+        let (status, headers, resp) = self.http_post("/v1/encode", &body)?;
+        if status != 200 {
+            return Err(Error::Msg(format!(
+                "encoder service {status}: {}",
+                String::from_utf8_lossy(&resp)
+            )));
+        }
+        let source = headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("x-cache"))
+            .map(|(_, v)| v.clone())
+            .unwrap_or_else(|| "miss".to_string());
+        Ok((resp, source))
+    }
+
+    fn http_post(&self, path: &str, body: &str) -> Result<HttpResponse> {
+        let mut stream = TcpStream::connect((self.host.as_str(), self.port))?;
+        stream.set_read_timeout(Some(Duration::from_secs(120)))?;
+        stream.set_nodelay(true)?;
+        let mut req = format!(
+            "POST {path} HTTP/1.1\r\nHost: {}:{}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n",
+            self.host,
+            self.port,
+            body.len()
+        );
+        if let Some(token) = &self.auth_token {
+            req.push_str(&format!("Authorization: Bearer {token}\r\n"));
+        }
+        req.push_str("\r\n");
+        stream.write_all(req.as_bytes())?;
+        stream.write_all(body.as_bytes())?;
+
+        let mut reader = BufReader::new(stream);
+        let mut status_line = String::new();
+        reader.read_line(&mut status_line)?;
+        let status: u16 = status_line
+            .split_whitespace()
+            .nth(1)
+            .and_then(|s| s.parse().ok())
+            .ok_or_else(|| Error::Msg(format!("bad HTTP status line {status_line:?}")))?;
+        let mut headers = Vec::new();
+        let mut content_length = 0usize;
+        loop {
+            let mut line = String::new();
+            if reader.read_line(&mut line)? == 0 || line == "\r\n" || line == "\n" {
+                break;
+            }
+            if let Some((k, v)) = line.split_once(':') {
+                let (k, v) = (k.trim().to_string(), v.trim().to_string());
+                if k.eq_ignore_ascii_case("content-length") {
+                    content_length = v.parse().unwrap_or(0);
+                }
+                headers.push((k, v));
+            }
+        }
+        let mut resp = vec![0u8; content_length];
+        reader.read_exact(&mut resp)?;
+        Ok((status, headers, resp))
+    }
+}
+
+fn request_json(prompt: &str, encoder_id: &str, tenant: &str) -> String {
+    format!(
+        "{{\"prompt\":\"{}\",\"encoder_id\":\"{}\",\"tenant\":\"{}\"}}",
+        json::escape(prompt),
+        json::escape(encoder_id),
+        json::escape(tenant)
+    )
+}
+
+/// Convenience: shared Redis cache handle for `with_redis`.
+pub fn redis_cache(host: &str, port: u16) -> SharedCache {
+    Arc::new(encoder_core::RedisCache::new(host, port))
+}

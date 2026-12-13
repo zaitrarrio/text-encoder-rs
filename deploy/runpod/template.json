@@ -1,0 +1,73 @@
+{
+  "_comment": "RunPod pod template for text-encoder-rs. Field names follow the legacy template shape; RunPod is migrating to a REST v2 API, so verify field names against the current console/API docs before importing, and drop underscore-prefixed fields if the importer rejects them. Replace every CHANGE_ME / placeholder. Never commit a real AUTH_TOKEN.",
+  "_disk_note": "40 GB container disk covers the image plus ~11 GB UMT5-XXL bf16 weights downloaded via MODEL_URL plus headroom. If you attach a network volume for weights instead, mount it at /models and the container disk can shrink to ~20 GB.",
+  "_gpu_guidance": "Any 24 GB card is enough for UMT5-XXL bf16 (~11 GB) + activations + batch headroom: RTX 4090, RTX 3090, or L4. Bigger cards (A100/H100) only help if you batch hard or run a larger encoder; encoding is ~0.5 s of a multi-second generation, so spend on DiT GPUs first.",
+  "containerDiskInGb": 40,
+  "dockerArgs": "",
+  "env": [
+    {
+      "key": "BACKEND",
+      "value": "candle"
+    },
+    {
+      "key": "DEVICE",
+      "value": "cuda"
+    },
+    {
+      "key": "DTYPE",
+      "value": "bf16"
+    },
+    {
+      "key": "MODEL_DIR",
+      "value": "/models"
+    },
+    {
+      "key": "MODEL_URL",
+      "value": "CHANGE_ME_https_url_to_weights_tarball"
+    },
+    {
+      "key": "ENCODER_ID",
+      "value": "umt5-xxl@v1"
+    },
+    {
+      "key": "CACHE",
+      "value": "redis"
+    },
+    {
+      "key": "REDIS_HOST",
+      "value": "CHANGE_ME_redis_host_reachable_from_pod"
+    },
+    {
+      "key": "REDIS_PORT",
+      "value": "6379"
+    },
+    {
+      "key": "AUTH_TOKEN",
+      "value": "CHANGE_ME_long_random_secret"
+    },
+    {
+      "key": "BATCH_WINDOW_MS",
+      "value": "10"
+    },
+    {
+      "key": "MAX_BATCH",
+      "value": "32"
+    },
+    {
+      "key": "TTL_S",
+      "value": "3600"
+    },
+    {
+      "key": "PORT",
+      "value": "8790"
+    }
+  ],
+  "imageName": "ghcr.io/zaitrarrio/text-encoder-rs:cuda",
+  "isPublic": false,
+  "name": "text-encoder-rs-cuda",
+  "ports": [
+    "8790/http"
+  ],
+  "readme": "Text encoder service. POST /v1/encode, POST /v1/prefetch, GET /health, GET /metrics. Exposed via RunPod HTTP proxy at https://<pod-id>-8790.proxy.runpod.net . AUTH_TOKEN is required: the proxy URL is public.",
+  "volumeInGb": 0
+}

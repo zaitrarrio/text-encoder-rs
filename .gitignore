@@ -1,0 +1,25 @@
+/target
+**/*.rs.bk
+
+# Secrets / local env
+.env
+.env.*
+
+# Model weights and TPU artifacts (downloaded/mounted, never committed)
+models/
+artifacts/
+*.safetensors
+*.gguf
+*.bin
+*.tar
+*.tar.gz
+*.tgz
+
+# Editor / OS
+.idea/
+.vscode/
+.DS_Store
+
+# Local scratch builds
+.scratch/
+**/.scratch/

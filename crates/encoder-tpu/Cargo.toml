@@ -1,0 +1,11 @@
+[package]
+name = "encoder-tpu"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "GCP Cloud TPU text-encoder backend via the PJRT C API (dlopen libtpu.so, StableHLO artifact)."
+
+[dependencies]
+encoder-core = { path = "../encoder-core" }
+tokenizers = { version = "0.23", default-features = false, features = ["fancy-regex"] }
+serde_json = "1"

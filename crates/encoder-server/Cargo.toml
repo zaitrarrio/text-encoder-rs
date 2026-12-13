@@ -1,0 +1,22 @@
+[package]
+name = "encoder-server"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Text-encoder service binary: HTTP front end over encoder-core with mock / candle (CUDA) / PJRT (TPU) backends."
+
+[[bin]]
+name = "text-encoder-server"
+path = "src/main.rs"
+
+[features]
+default = ["candle"]
+candle = ["dep:encoder-candle"]
+cuda = ["candle", "encoder-candle/cuda"]
+metal = ["candle", "encoder-candle/metal"]
+tpu = ["dep:encoder-tpu"]
+
+[dependencies]
+encoder-core = { path = "../encoder-core" }
+encoder-candle = { path = "../encoder-candle", optional = true }
+encoder-tpu = { path = "../encoder-tpu", optional = true }

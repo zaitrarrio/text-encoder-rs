@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: fmt / clippy / test / build (default features)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Format check
+        run: cargo fmt --all -- --check
+      # Default features only (mock + candle CPU). The `cuda` feature needs
+      # nvcc and the `tpu` feature needs the PJRT toolchain, neither of
+      # which exists on GitHub-hosted runners; those builds happen in
+      # Dockerfile.cuda / Dockerfile.tpu instead.
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Test
+        run: cargo test --workspace
+      - name: Build server (release)
+        run: cargo build --release -p encoder-server
+
+  docker-cpu:
+    name: Docker build (cpu image)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build cpu image (no push)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.cpu
+          push: false
+          tags: ghcr.io/zaitrarrio/text-encoder-rs:cpu
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      # Publishing :cpu/:cuda/:tpu to GHCR is a manual/release step for now;
+      # the cuda and tpu images additionally need a CUDA-capable builder
+      # (compute-cap arg) and are not built in CI.

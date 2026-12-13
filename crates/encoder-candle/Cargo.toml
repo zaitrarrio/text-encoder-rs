@@ -1,0 +1,17 @@
+[package]
+name = "encoder-candle"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "UMT5/T5 text encoder backend on candle (NVIDIA CUDA, CPU, Metal)"
+
+[features]
+cuda = ["candle-core/cuda", "candle-nn/cuda"]
+metal = ["candle-core/metal", "candle-nn/metal"]
+
+[dependencies]
+encoder-core = { path = "../encoder-core" }
+candle-core = "0.9"
+candle-nn = "0.9"
+tokenizers = { version = "0.23", default-features = false, features = ["fancy-regex"] }
+serde_json = "1"

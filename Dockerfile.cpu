@@ -1,0 +1,36 @@
+# CPU image: mock backend by default, candle CPU if BACKEND=candle DEVICE=cpu.
+#   docker build -f Dockerfile.cpu -t ghcr.io/zaitrarrio/text-encoder-rs:cpu .
+FROM rust:1-slim AS builder
+WORKDIR /build
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends build-essential pkg-config libssl-dev ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+COPY Cargo.toml Cargo.lock* ./
+COPY crates ./crates
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/build/target \
+    cargo build --release -p encoder-server \
+ && cp target/release/text-encoder-server /usr/local/bin/text-encoder-server
+
+FROM debian:bookworm-slim AS runtime
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl tar libssl3 \
+ && rm -rf /var/lib/apt/lists/* \
+ && useradd --system --uid 10001 --create-home encoder \
+ && mkdir -p /models \
+ && chown encoder:encoder /models
+COPY --from=builder /usr/local/bin/text-encoder-server /usr/local/bin/text-encoder-server
+COPY deploy/entrypoint.sh /usr/local/bin/entrypoint.sh
+RUN chmod +x /usr/local/bin/entrypoint.sh
+USER encoder
+ENV PORT=8790 \
+    BACKEND=mock \
+    CACHE=memory \
+    MODEL_DIR=/models
+# Mount weights at /models, or set MODEL_URL to a tarball (see entrypoint.sh).
+VOLUME ["/models"]
+EXPOSE 8790
+HEALTHCHECK --interval=15s --timeout=5s --start-period=15s --retries=3 \
+    CMD-SHELL curl -fsS "http://127.0.0.1:${PORT}/health" || exit 1
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
+CMD ["text-encoder-server"]
