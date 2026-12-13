@@ -61,7 +61,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install numpy (optional client dependency, exercised in tests)
-        run: pip install numpy
+      - name: Install optional client dependencies (exercised in tests)
+        run: pip install numpy jax safetensors tokenizers
       - name: Python client tests
         run: python -m unittest discover -s clients/python/tests -v

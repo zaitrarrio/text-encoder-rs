@@ -227,7 +227,16 @@ class EmbeddingClient:
         tenant: str = "default",
         timeout: float = 120.0,
         local_cache_bytes: int = 256 * 1024 * 1024,
+        local_encoder=None,
+        local_fallback: str = "on_error",
     ):
+        """``local_encoder`` is an optional in-process encoder (e.g.
+        ``local_jax.LocalJaxEncoder`` on a TPU host) with
+        ``encode(prompt) -> Embedding`` and ``encode_to_blob(prompt)``.
+        ``local_fallback``: "on_error" (service first, local when it is
+        unreachable or 5xx), "prefer_local" (local before HTTP), or
+        "never". Local results write through to Redis + the local LRU
+        under the same cache key the service would use."""
         parsed = urlparse(encoder_url)
         if parsed.scheme != "http" or not parsed.hostname:
             raise EncoderError(f"encoder_url must be http://host:port, got {encoder_url!r}")
@@ -238,6 +247,10 @@ class EmbeddingClient:
         self.tenant = tenant
         self.timeout = timeout
         self.redis = _Redis(redis_host, redis_port) if redis_host else None
+        if local_fallback not in ("on_error", "prefer_local", "never"):
+            raise EncoderError(f"bad local_fallback {local_fallback!r}")
+        self.local_encoder = local_encoder
+        self.local_fallback = local_fallback
         self._local: "OrderedDict[str, bytes]" = OrderedDict()
         self._local_bytes = 0
         self._local_max = local_cache_bytes
@@ -311,14 +324,27 @@ class EmbeddingClient:
         if blob is None and self.redis is not None:
             blob = self.redis.get(key)
             source = "redis"
+        if blob is None and self.local_encoder is not None \
+                and self.local_fallback == "prefer_local":
+            blob, source = self._encode_local(key, prompt), "local-jax"
         if blob is None:
-            status, headers, data = self._http("POST", "/v1/encode", {
-                "prompt": prompt, "encoder_id": encoder_id, "tenant": tenant,
-            })
+            try:
+                status, headers, data = self._http("POST", "/v1/encode", {
+                    "prompt": prompt, "encoder_id": encoder_id, "tenant": tenant,
+                })
+            except OSError:
+                if self.local_encoder is None or self.local_fallback == "never":
+                    raise
+                status, headers, data = 503, {}, b""
             if status != 200:
-                raise EncoderError(
-                    f"encoder service {status}: {data.decode(errors='replace')}")
-            blob, source = data, headers.get("x-cache", "miss")
+                if status >= 500 and self.local_encoder is not None \
+                        and self.local_fallback != "never":
+                    blob, source = self._encode_local(key, prompt), "local-jax"
+                else:
+                    raise EncoderError(
+                        f"encoder service {status}: {data.decode(errors='replace')}")
+            else:
+                blob, source = data, headers.get("x-cache", "miss")
         self._local_set(key, blob)
         tokens, dim, data = unpack_embedding(blob)
         if pad_to is not None and tokens < pad_to:
@@ -330,6 +356,15 @@ class EmbeddingClient:
                 data = data + array("f", bytes(4 * (pad_to - tokens) * dim))
             tokens = pad_to
         return Embedding(tokens=tokens, dim=dim, data=data, source=source)
+
+    def _encode_local(self, key: str, prompt: str) -> bytes:
+        blob = self.local_encoder.encode_to_blob(prompt)
+        if self.redis is not None:
+            try:
+                self.redis.set(key, blob)
+            except Exception:
+                pass  # write-through is best-effort; Redis is disposable
+        return blob
 
     def get_batch(self, prompts: Sequence[str], encoder_id: Optional[str] = None,
                   tenant: Optional[str] = None, pad_to: Optional[int] = None,

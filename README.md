@@ -141,6 +141,11 @@ emb = client.get(prompt, pad_to=512)       # [512, 4096] float32
 emb.data, emb.source                       # array, local|redis|hit|miss|coalesced
 ```
 
+The Python client can also encode locally under JAX — on a TPU host it
+uses the TPU, falling back to the service or preferring local per
+`local_fallback` — see
+[clients/python](clients/python/README.md#local-jaxtpu-fallback).
+
 ## Status
 
 Verified on a CPU-only VM: core/service/client tests (cache hit,
