@@ -44,6 +44,17 @@ new prompt concurrently — harmless (deterministic, last write wins).
 
 ## Per platform
 
+### Google Cloud Run (GPU) — simplest managed option
+
+Cloud Run attaches one NVIDIA L4 (24 GB) or RTX PRO 6000 (96 GB) per
+instance, autoscales on request concurrency, and can scale to zero —
+no KEDA or node pool. Set `--concurrency 64` so an instance fills
+micro-batches before Cloud Run adds another, `min-instances 1` to
+avoid weight-load cold starts (~5 s instance start + 11 GB load),
+`max-instances` to your GPU quota (default 3/region). Smallest L4
+instance ≈ $1.05/hr without zonal redundancy; always-on loses to a
+g2 VM, bursty wins. Deploy script + notes: `deploy/cloud-run/`.
+
 ### Kubernetes (GPU nodes) — manifests in deploy/k8s/
 
 `deployment.yaml` (1 GPU/replica, weights from a PVC or init-container
