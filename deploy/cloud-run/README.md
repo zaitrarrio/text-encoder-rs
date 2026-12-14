@@ -53,5 +53,13 @@ correct, but replicas don't share hits.
 Clients use the service URL as a single endpoint; Cloud Run balances
 across instances. See docs/AUTOSCALING.md for the general model.
 
+No memory/GPU snapshots on Cloud Run: every cold instance re-runs
+startup + weight load. Google's snapshot feature is GKE Pod snapshots
+(CPU+GPU memory checkpoint/restore, GA Sep 2026) — if scale-from-zero
+latency matters more than managed simplicity, run the k8s manifests
+on GKE with Pod snapshots instead. On Cloud Run, mitigate with
+MIN_INSTANCES=1, weights on a GCS volume mount in-region, and client
+prefetch.
+
 STATUS: script written from Google's documented flags, not yet run
 against a live GCP project.
