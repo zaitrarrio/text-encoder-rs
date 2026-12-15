@@ -24,7 +24,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Format check
         run: cargo fmt --all -- --check
-      # Default features only (mock + candle CPU). The `cuda` feature needs
+      # Default features only (mock + CPU reference). The `cuda` feature needs
       # nvcc and the `tpu` feature needs the PJRT toolchain, neither of
       # which exists on GitHub-hosted runners; those builds happen in
       # Dockerfile.cuda / Dockerfile.tpu instead.

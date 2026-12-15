@@ -6,7 +6,7 @@
  *
  * NOT runtime-tested: there is no TPU/libtpu on the dev VM. Correctness is
  * by adherence to the header; the first hardware gate is a parity check
- * against the candle backend's embeddings.
+ * against the CPU reference backend's embeddings.
  */
 #define _POSIX_C_SOURCE 200809L
 #include "pjrt_shim.h"

@@ -21,7 +21,7 @@ spec:
           ports:
             - containerPort: 8790
           env:
-            - { name: BACKEND, value: "candle" }
+            - { name: BACKEND, value: "cuda" }
             - { name: DEVICE, value: "cuda" }
             - { name: MODEL_DIR, value: "/models/umt5-xxl" }
             - { name: CACHE, value: "redis" }

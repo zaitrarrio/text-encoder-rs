@@ -67,7 +67,7 @@ Console deploy (exact steps):
      network volume mounted at /models to skip re-downloading weights.
   4. Expose HTTP port: 8790
   5. Environment variables:
-       BACKEND=candle  DEVICE=cuda  DTYPE=bf16  MODEL_DIR=/models
+       BACKEND=cuda  DEVICE=cuda  DTYPE=bf16  MODEL_DIR=/models
        MODEL_URL=<tarball url, if no volume>  ENCODER_ID=umt5-xxl@v1
        CACHE=$CACHE_MODE  REDIS_HOST=${REDIS_HOST:-}  REDIS_PORT=$REDIS_PORT
        AUTH_TOKEN=<your secret>  PORT=8790
@@ -94,7 +94,7 @@ if [ "${CONFIRM_CREATE:-0}" = "1" ]; then
         --gpuType "$GPU_TYPE" \
         --containerDiskSize 40 \
         --ports "8790/http" \
-        --env "BACKEND=candle" \
+        --env "BACKEND=cuda" \
         --env "DEVICE=cuda" \
         --env "DTYPE=bf16" \
         --env "MODEL_DIR=/models" \

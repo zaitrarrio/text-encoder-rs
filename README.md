@@ -54,7 +54,7 @@ DiT worker ──local LRU──► hit
 | `encoder-server` | `text-encoder-server` binary + `bench`; backend selected by env + cargo features |
 | `encoder-client` | Rust DiT-worker client: local LRU → Redis → encoder HTTP |
 | `clients/python` | Python client (sync + async), zero required deps, numpy optional |
-| `encoder-candle` | UMT5/T5 encoder on candle — NVIDIA CUDA, CPU, Metal |
+| `encoder-cuda` | UMT5/T5/Qwen3-VL/Gemma-4 encoders: own cudarc 0.17 CUDA backend + pure-Rust CPU reference (no candle, no Metal) |
 | `encoder-tpu` | UMT5 encoder on GCP TPU via PJRT/StableHLO (experimental) |
 
 ## Quick start (mock, no GPU)
@@ -72,7 +72,7 @@ curl -s localhost:8790/metrics
 
 ```bash
 cargo build --release -p encoder-server --features cuda
-BACKEND=candle DEVICE=cuda MODEL_DIR=/models/umt5-xxl \
+BACKEND=cuda DEVICE=cuda MODEL_DIR=/models/umt5-xxl \
 TOKENIZER_PATH=/models/umt5-xxl/tokenizer.json \
 CACHE=redis REDIS_HOST=<redis> AUTH_TOKEN=<secret> \
 ./target/release/text-encoder-server
@@ -153,7 +153,7 @@ uses the TPU, falling back to the service or preferring local per
 Verified on a CPU-only VM: core/service/client tests (cache hit,
 single-flight, micro-batching, namespacing, prefetch, binary-safe Redis,
 format round-trips), HTTP smoke (miss → hit in 0.08 ms), bench harness,
-candle backend compile + tiny-model padding-invariance tests, TPU crate
+cudarc backend compile + tiny-model padding-invariance tests, TPU crate
 compile + manifest/padding tests.
 
 **Not yet verified on hardware:** real UMT5-XXL on CUDA (needs parity check

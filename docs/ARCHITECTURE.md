@@ -27,7 +27,7 @@ Centralizing encoding fixes all three regimes:
  (local LRU)     │    ├─ cache check ──► Redis (shared, disposable)    │
       │          │    ├─ single-flight coalescing                      │
       └─────────►│    ├─ micro-batcher (10 ms window, ≤32)             │
-        Redis    │    └─ backend: candle CUDA │ PJRT TPU │ mock        │
+        Redis    │    └─ backend: cudarc CUDA │ PJRT TPU │ mock        │
         direct   └─────────────────────────────────────────────────────┘
 ```
 
@@ -72,14 +72,16 @@ separate entries; that is the accepted cost.
 
 ## Backends
 
-### candle (NVIDIA / CPU / Metal)
+### cudarc (NVIDIA CUDA) + CPU reference
 
-Hand-rolled UMT5 encoder on candle-core/nn, following the fastwan-text
-math: per-layer relative-position bias (UMT5 differs from T5 here), no
-1/√d attention scaling, gated GELU-tanh FFN, RMS norm. Batched with
-padding + additive attention mask; padding invariance is unit-tested on a
-tiny config. bf16 on CUDA, f32 available for CPU parity work. Weights:
-HF `UMT5EncoderModel` safetensors (file or shard directory).
+Own backend, no candle: cudarc 0.17 (same version/approach as the
+fastvideo models — dynamic-loading, cuBLAS bf16 GEMMs, NVRTC kernels,
+CUDA 13.4) plus a pure-Rust f32 CPU reference that is the parity oracle.
+Four families behind one `Backend` trait: UMT5/T5, Qwen3-VL-32B
+text-only, Gemma 4 stacked states. Batched with padding + masks;
+padding invariance is unit-tested on tiny configs. Weights: safetensors
+(file or shard directory), shape-checked at load. **No Metal backend**
+— it went away with candle; CPU and CUDA only.
 
 ### PJRT (GCP TPU)
 
@@ -119,8 +121,8 @@ deployment smoke tests, and bench dynamics.
 
 ## Future work
 
-- Parity gate: candle CUDA UMT5-XXL vs fastwan-text CPU embeddings
-  (cosine), then TPU artifact vs candle.
+- Parity gate: cudarc CUDA UMT5-XXL vs fastwan-text CPU embeddings
+  (cosine), then TPU artifact vs the CPU reference.
 - fp8 embedding storage (half the bytes) with quality check.
 - Token-id cache keys behind an opt-in client tokenizer.
 - Concurrent CUDA streams / multiple batch streams per replica.

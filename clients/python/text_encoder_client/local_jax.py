@@ -2,7 +2,7 @@
 
 For DiT workers already sitting on a TPU host (or any host with JAX):
 encode locally instead of depending on the encoder service, or use it as
-a fallback when the service is unreachable. Same math as the candle
+a fallback when the service is unreachable. Same math as the cudarc
 backend, tools/export_tpu.py, and fastwan-text (RMS norm, per-layer
 relative-position bias, NO 1/sqrt(d) attention scaling, gated GELU-tanh
 FFN, bf16 weights with f32 activations), so embeddings land in the same
@@ -27,7 +27,7 @@ Usage:
 STATUS: forward verified on CPU JAX with a tiny random-weight config
 (padding invariance, determinism, shapes) and the fallback wiring tested
 end to end. Real UMT5-XXL weights on TPU hardware are NOT yet verified;
-the parity gate is cosine/max-diff vs the candle backend on the same
+the parity gate is cosine/max-diff vs the cudarc backend on the same
 prompt before production trust.
 """
 
@@ -199,7 +199,7 @@ class LocalJaxEncoder:
         if missing:
             raise EncoderError(
                 f"checkpoint missing {len(missing)} tensors, first: {missing[0]}")
-        # bf16 on device; activations f32 (parity with candle/fastwan).
+        # bf16 on device; activations f32 (parity with CPU-reference/fastwan).
         self._weights = tuple(
             jax.device_put(jnp.asarray(tensors[n]).astype(jnp.bfloat16), self.device)
             for n in names

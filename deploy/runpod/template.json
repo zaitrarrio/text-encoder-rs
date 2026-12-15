@@ -7,7 +7,7 @@
   "env": [
     {
       "key": "BACKEND",
-      "value": "candle"
+      "value": "cuda"
     },
     {
       "key": "DEVICE",

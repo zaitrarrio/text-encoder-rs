@@ -9,7 +9,7 @@
 //! This crate is std-only: binary embedding format, SHA-256 cache keys,
 //! in-memory LRU and Redis (RESP) caches, the single-flight micro-batching
 //! service, and a deterministic mock encoder. Real backends live in
-//! `encoder-candle` (NVIDIA/CPU/Metal) and `encoder-tpu` (GCP TPU via PJRT).
+//! `encoder-cuda` (NVIDIA CUDA / CPU reference) and `encoder-tpu` (GCP TPU via PJRT).
 
 pub mod cache;
 pub mod format;
@@ -86,8 +86,8 @@ impl Embedding {
     }
 }
 
-/// A text encoder backend. Implementations: mock (core), candle
-/// (NVIDIA CUDA / CPU / Metal), PJRT (GCP TPU).
+/// A text encoder backend. Implementations: mock (core), cudarc
+/// (NVIDIA CUDA / CPU reference), PJRT (GCP TPU).
 ///
 /// Embeddings are only shareable within one encoder id: every Wan variant
 /// shares `umt5-xxl@v1`, but other families (LTX T5, Hunyuan, H3) live in

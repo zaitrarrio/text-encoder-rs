@@ -72,7 +72,7 @@ emb = local.encode(prompt, pad_to=512)       # standalone, source="local-jax"
 locally when it is unreachable or returns 5xx; `"never"` disables the
 fallback. Seq/batch are bucketed (16…512 / 1…32) so JIT compilations
 stay bounded. Forward verified on CPU JAX with a tiny config; real
-UMT5-XXL on TPU still needs the parity gate vs the candle backend.
+UMT5-XXL on TPU still needs the parity gate vs the cudarc backend.
 
 Tests: `python3 -m unittest discover -s clients/python/tests`
 (JAX tests skip when jax is not installed)

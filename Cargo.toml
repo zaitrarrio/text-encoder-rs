@@ -4,7 +4,7 @@ members = [
     "crates/encoder-core",
     "crates/encoder-client",
     "crates/encoder-server",
-    "crates/encoder-candle",
+    "crates/encoder-cuda",
     "crates/encoder-tpu",
 ]
 

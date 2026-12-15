@@ -1,5 +1,5 @@
 # Local dev: Redis embedding cache + encoder service (CPU image, mock backend
-# by default). For real weights set BACKEND=candle DEVICE=cpu and drop
+# by default). For real weights set BACKEND=cuda DEVICE=cpu and drop
 # safetensors + tokenizer into the `models` volume, or set MODEL_URL.
 #
 #   docker compose up --build
@@ -55,7 +55,7 @@ services:
   #   image: ghcr.io/zaitrarrio/text-encoder-rs:cuda
   #   environment:
   #     PORT: "8790"
-  #     BACKEND: candle
+  #     BACKEND: cuda
   #     DEVICE: cuda
   #     MODEL_DIR: /models
   #     MODEL_URL: "${MODEL_URL:-}"

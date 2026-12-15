@@ -16,7 +16,7 @@
 //!   GET  /health       -> {status, backend, encoders}
 //!   GET  /metrics      -> counters, hit rate, avg latencies, avg batch
 //!
-//! Env: PORT=8790, BACKEND=mock|candle|tpu, DEVICE=cpu|cuda|cuda:N|metal,
+//! Env: PORT=8790, BACKEND=mock|cuda|cpu|tpu, DEVICE=cpu|cuda|cuda:N,
 //! MODEL_DIR, TOKENIZER_PATH, CONFIG_PATH, DTYPE=bf16|f32, ENCODER_ID,
 //! TPU_ARTIFACT_DIR, PJRT_PLUGIN_PATH, CACHE=memory|redis, REDIS_HOST,
 //! REDIS_PORT, AUTH_TOKEN, BATCH_WINDOW_MS, MAX_BATCH, TTL_S,
@@ -31,7 +31,7 @@ use encoder_core::{
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-#[cfg(any(feature = "candle", feature = "tpu"))]
+#[cfg(any(feature = "encoder", feature = "tpu"))]
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -53,12 +53,12 @@ fn build_encoders(backend: &str) -> Result<Vec<Arc<dyn Encoder>>> {
                 Arc::new(MockEncoder::new("gemma-4@v1", 49 * 3840, 1024, latency * 2)),
             ])
         }
-        "candle" => {
-            #[cfg(feature = "candle")]
+        "cuda" | "cpu" => {
+            #[cfg(feature = "encoder")]
             {
                 let model_dir = PathBuf::from(
                     std::env::var("MODEL_DIR")
-                        .map_err(|_| Error::Msg("BACKEND=candle needs MODEL_DIR".into()))?,
+                        .map_err(|_| Error::Msg("BACKEND=cuda needs MODEL_DIR".into()))?,
                 );
                 let tokenizer = PathBuf::from(env_or(
                     "TOKENIZER_PATH",
@@ -67,7 +67,10 @@ fn build_encoders(backend: &str) -> Result<Vec<Arc<dyn Encoder>>> {
                         .to_str()
                         .unwrap_or("tokenizer.json"),
                 ));
-                let device = encoder_candle::DeviceKind::parse(&env_or("DEVICE", "cuda"))?;
+                let device = encoder_cuda::DeviceKind::parse(&env_or(
+                    "DEVICE",
+                    if backend == "cpu" { "cpu" } else { "cuda" },
+                ))?;
                 let bf16 = env_or("DTYPE", "bf16") == "bf16";
                 // ENCODER_KIND=umt5|t5|qwen3vl|gemma4; default from
                 // ENCODER_ID prefix, else umt5.
@@ -84,38 +87,38 @@ fn build_encoders(backend: &str) -> Result<Vec<Arc<dyn Encoder>>> {
                     kind
                 };
                 let encoder: Arc<dyn Encoder> = match kind.as_str() {
-                    "qwen3vl" => Arc::new(encoder_candle::QwenEncoder::open(
+                    "qwen3vl" => Arc::from(encoder_cuda::open_qwen(
                         env_or("ENCODER_ID", "qwen3-vl-32b@v1"),
                         &tokenizer,
                         &model_dir,
-                        encoder_candle::QwenConfig::h3(),
+                        encoder_cuda::QwenConfig::h3(),
                         device,
                         bf16,
                     )?),
-                    "gemma4" => Arc::new(encoder_candle::GemmaEncoder::open(
+                    "gemma4" => Arc::from(encoder_cuda::open_gemma(
                         env_or("ENCODER_ID", "gemma-4@v1"),
                         &tokenizer,
                         &model_dir,
-                        encoder_candle::GemmaConfig::ltx25(),
+                        encoder_cuda::GemmaConfig::ltx25(),
                         device,
                         bf16,
                     )?),
                     "umt5" | "t5" => {
                         let cfg = match std::env::var("CONFIG_PATH") {
-                            Ok(p) => encoder_candle::Umt5Config::from_hf_json(
+                            Ok(p) => encoder_cuda::Umt5Config::from_hf_json(
                                 &std::fs::read_to_string(&p)
                                     .map_err(|e| Error::Msg(format!("CONFIG_PATH {p}: {e}")))?,
                             )?,
                             Err(_) => {
                                 let candidate = model_dir.join("config.json");
                                 if candidate.exists() {
-                                    encoder_candle::Umt5Config::from_hf_json(
+                                    encoder_cuda::Umt5Config::from_hf_json(
                                         &std::fs::read_to_string(&candidate)?,
                                     )?
                                 } else if kind == "t5" {
-                                    encoder_candle::Umt5Config::t5_xxl()
+                                    encoder_cuda::Umt5Config::t5_xxl()
                                 } else {
-                                    encoder_candle::Umt5Config::xxl()
+                                    encoder_cuda::Umt5Config::xxl()
                                 }
                             }
                         };
@@ -124,7 +127,7 @@ fn build_encoders(backend: &str) -> Result<Vec<Arc<dyn Encoder>>> {
                         } else {
                             "umt5-xxl@v1"
                         };
-                        Arc::new(encoder_candle::CandleEncoder::open(
+                        Arc::from(encoder_cuda::open_umt5(
                             env_or("ENCODER_ID", default_id),
                             &tokenizer,
                             &model_dir,
@@ -141,9 +144,9 @@ fn build_encoders(backend: &str) -> Result<Vec<Arc<dyn Encoder>>> {
                 };
                 Ok(vec![encoder])
             }
-            #[cfg(not(feature = "candle"))]
+            #[cfg(not(feature = "encoder"))]
             Err(Error::Msg(
-                "BACKEND=candle but binary built without the candle feature".into(),
+                "BACKEND=cuda but binary built without the encoder feature".into(),
             ))
         }
         "tpu" => {
@@ -169,7 +172,7 @@ fn build_encoders(backend: &str) -> Result<Vec<Arc<dyn Encoder>>> {
             ))
         }
         other => Err(Error::Msg(format!(
-            "unknown BACKEND {other:?} (mock|candle|tpu)"
+            "unknown BACKEND {other:?} (mock|cuda|cpu|tpu)"
         ))),
     }
 }

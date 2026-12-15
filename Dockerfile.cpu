@@ -1,4 +1,4 @@
-# CPU image: mock backend by default, candle CPU if BACKEND=candle DEVICE=cpu.
+# CPU image: mock backend by default, CPU reference if BACKEND=cpu.
 #   docker build -f Dockerfile.cpu -t ghcr.io/zaitrarrio/text-encoder-rs:cpu .
 FROM rust:1-slim AS builder
 WORKDIR /build

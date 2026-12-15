@@ -70,7 +70,7 @@ fi
 # Docker options string: port mapping + environment. AUTH_TOKEN is visible
 # in the instance config on Vast; that is inherent to passing env this way.
 DOCKER_OPTS="-p 8790:8790"
-DOCKER_OPTS="$DOCKER_OPTS -e BACKEND=candle -e DEVICE=cuda -e DTYPE=bf16"
+DOCKER_OPTS="$DOCKER_OPTS -e BACKEND=cuda -e DEVICE=cuda -e DTYPE=bf16"
 DOCKER_OPTS="$DOCKER_OPTS -e MODEL_DIR=/models -e MODEL_URL=${MODEL_URL:-}"
 DOCKER_OPTS="$DOCKER_OPTS -e ENCODER_ID=umt5-xxl@v1"
 DOCKER_OPTS="$DOCKER_OPTS -e CACHE=$CACHE_MODE -e REDIS_HOST=${REDIS_HOST:-} -e REDIS_PORT=$REDIS_PORT"

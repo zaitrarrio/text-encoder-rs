@@ -33,7 +33,7 @@ encoder-tpu (Rust, TPU VM)        ▼
 - `src/artifact.rs` — manifest parsing, batch chunking/padding/trimming as
   pure functions, unit-tested without hardware.
 - `src/lib.rs` — `TpuEncoder: encoder_core::Encoder`. Tokenization matches
-  the candle backend (Wan `prompt_clean`, truncate 512) so embeddings and
+  the cudarc backend (Wan `prompt_clean`, truncate 512) so embeddings and
   cache keys are identical across backends.
 
 ## Artifact format
@@ -103,6 +103,6 @@ host transfers (ids/mask in, `[batch,seq,4096]` f32 out).
      image.
 - **Exporter is UNTESTED** — syntax-checked only (`py_compile`), no JAX
   available here.
-- **First hardware gate:** embedding parity vs the candle backend (or
+- **First hardware gate:** embedding parity vs the cudarc backend (or
   fastwan-text) on a fixed prompt set — cosine similarity per token —
   before serving anything from this backend.

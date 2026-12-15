@@ -9,7 +9,7 @@
 //!
 //! Status: compiles and unit-tests anywhere (pure logic + a stub when no C
 //! compiler is present). The PJRT runtime path is UNTESTED without TPU
-//! hardware; first hardware gate is a parity check against the candle
+//! hardware; first hardware gate is a parity check against the cudarc
 //! backend's embeddings. See README.md.
 
 mod artifact;
@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 /// Wan's `prompt_clean` without ftfy: unescape the common HTML entities and
-/// collapse whitespace. Matches fastwan-text / the candle backend so cache
+/// collapse whitespace. Matches fastwan-text / the cudarc backend so cache
 /// entries are identical across backends.
 pub fn clean_prompt(p: &str) -> String {
     let p = p

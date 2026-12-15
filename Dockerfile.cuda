@@ -2,11 +2,11 @@
 #   docker build -f Dockerfile.cuda -t ghcr.io/zaitrarrio/text-encoder-rs:cuda .
 #
 # Builder combo: nvidia/cuda devel image (nvcc + CUDA headers/libs that the
-# candle `cuda` feature needs at compile time) + rustup-installed stable Rust.
+# cudarc build needs at compile time) + rustup-installed stable Rust.
 # The plain rust image has no CUDA toolkit, so it cannot build --features cuda.
 #
 # CUDA_COMPUTE_CAP must match the target GPU family because the build machine
-# usually has no GPU for candle/cudarc to probe:
+# usually has no GPU for cudarc to probe:
 #   80 = A100   86 = RTX 3090 / A10   89 = RTX 4090 / L4   90 = H100
 #   120 = RTX PRO 6000 / RTX 50 (Blackwell)
 # CUDA matches the fastvideo models: 13.4 on ubuntu24.04 (their pods pin
@@ -49,7 +49,7 @@ USER encoder
 # /models containing the safetensors + tokenizer, or set MODEL_URL to a
 # tarball URL and the entrypoint downloads it on first start.
 ENV PORT=8790 \
-    BACKEND=candle \
+    BACKEND=cuda \
     DEVICE=cuda \
     DTYPE=bf16 \
     MODEL_DIR=/models \

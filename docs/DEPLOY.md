@@ -17,7 +17,7 @@ only and **check current pricing** before committing.
 |---|---|---|---|
 | Hardware | 24 GB NVIDIA (RTX 4090 / 3090 / L4) | 24 GB NVIDIA marketplace (3090/4090 class) | TPU v6e-1 (or v5litepod-1) |
 | Image | `ghcr.io/zaitrarrio/text-encoder-rs:cuda` | `ghcr.io/zaitrarrio/text-encoder-rs:cuda` | `ghcr.io/zaitrarrio/text-encoder-rs:tpu` |
-| Backend | `BACKEND=candle DEVICE=cuda` | `BACKEND=candle DEVICE=cuda` | `BACKEND=tpu` (PJRT, host `libtpu.so`) |
+| Backend | `BACKEND=cuda DEVICE=cuda` | `BACKEND=cuda DEVICE=cuda` | `BACKEND=tpu` (PJRT, host `libtpu.so`) |
 | Endpoint | `https://<pod-id>-8790.proxy.runpod.net` | `http://<public-ip>:<mapped-port>` | `http://<tpu-vm-ip>:8790` inside your VPC |
 | When to choose | Default choice: simple pods, network volumes for weights, predictable-ish supply | Cheapest 24 GB cards; you accept marketplace reliability | You already have GCP TPU quota/commitments, or DiT workers live in the same VPC |
 | Cost shape | Hourly pod rate; check current | Hourly marketplace rate, usually lowest; check current | Hourly TPU VM rate, Spot/flex-start cheaper; check current. Bills until deleted |
@@ -25,8 +25,8 @@ only and **check current pricing** before committing.
 | Guide | [deploy/runpod/](../deploy/runpod/README.md) | [deploy/vast/](../deploy/vast/README.md) | [deploy/gcp-tpu/](../deploy/gcp-tpu/README.md) |
 
 Local dev / CPU-only: `docker compose up --build` (Redis + `:cpu` image,
-mock backend by default). The `:cpu` image also runs candle on CPU with
-`BACKEND=candle DEVICE=cpu` if you have weights and patience.
+mock backend by default). The `:cpu` image also runs the CPU reference with
+`BACKEND=cpu` if you have weights and patience.
 
 Images are placeholders until published. Build and push manually:
 
@@ -62,9 +62,9 @@ deploy scripts.
 | Variable | Default | Meaning |
 |---|---|---|
 | `PORT` | `8790` | Listen port |
-| `BACKEND` | `mock` | `mock` \| `candle` \| `tpu` |
-| `DEVICE` | — | candle device: `cpu` \| `cuda` \| `cuda:N` \| `metal` |
-| `MODEL_DIR` | `/models` in images | safetensors dir/file (candle) |
+| `BACKEND` | `mock` | `mock` \| `cuda` \| `cpu` \| `tpu` |
+| `DEVICE` | — | `cpu` \| `cuda` \| `cuda:N` (no Metal) |
+| `MODEL_DIR` | `/models` in images | safetensors dir/file |
 | `TOKENIZER_PATH` | — | tokenizer file if not inside `MODEL_DIR` |
 | `CONFIG_PATH` | — | optional HF `config.json` |
 | `DTYPE` | `bf16` in cuda image | `bf16` \| `f32` |

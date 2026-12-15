@@ -20,11 +20,11 @@ inputs in that order and the Rust side uploads them once as device buffers.
 Verify the emitted MLIR main signature argument order on first use: if a
 future JAX version reorders/deduplicates arguments, the manifest order and
 the program will disagree and outputs will be garbage (the parity check
-against candle/fastwan embeddings is the gate that catches this).
+against CPU-reference/fastwan embeddings is the gate that catches this).
 
 STATUS: UNTESTED. Written without JAX/TPU available; syntax-checked only
 (python3 -m py_compile). First run should be on a TPU VM (or CPU JAX for
-the lowering step) followed by an embedding parity check vs the candle
+the lowering step) followed by an embedding parity check vs the cudarc
 backend before any production use.
 
 Required packages (export machine only, not the serving path):
@@ -309,7 +309,7 @@ def export(args):
     print(f"wrote artifact to {args.out}: model.mlir ({len(mlir_text)} bytes), "
           f"weights.bin ({offset} bytes), manifest.json "
           f"({len(manifest_weights)} weights)")
-    print("NEXT GATE: parity-check embeddings vs candle/fastwan on TPU "
+    print("NEXT GATE: parity-check embeddings vs the CPU reference/fastwan on TPU "
           "hardware before trusting this artifact.")
 
 

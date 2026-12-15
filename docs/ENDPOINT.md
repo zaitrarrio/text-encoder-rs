@@ -6,10 +6,10 @@ autoscaling), so a busy Wan fleet never queues behind LTX or H3.
 
 | Path | Encoder | Dim | Consumers | Status |
 |---|---|---|---|---|
-| `/umt5-xxl` | `umt5-xxl@v1` (UMT5-XXL) | 4096 | fastwan, strobe, fastvideo-rs (Wan) | backend ready (candle/TPU), parity gate open |
-| `/t5-xxl` | `t5-xxl@v1` (T5 v1.1 XXL) | 4096 | ltx-rs (LTX-1), fastvideo-rs (LTX-1) | backend ready (candle T5 kind), parity gate open |
-| `/gemma-4` | `gemma-4@v1` (Gemma 4, 49 stacked states) | 188160 | ltx-rs (LTX-2.5), fastvideo-rs (LTX) | backend ready (candle), parity gate open |
-| `/qwen3-vl-32b` | `qwen3-vl-32b@v1` (Qwen3-VL-32B, layer 50) | 5120 | h3-rs, fastvideo-rs (H3) | backend ready (candle, text-only), parity gate open |
+| `/umt5-xxl` | `umt5-xxl@v1` (UMT5-XXL) | 4096 | fastwan, strobe, fastvideo-rs (Wan) | backend ready (cudarc/TPU), parity gate open |
+| `/t5-xxl` | `t5-xxl@v1` (T5 v1.1 XXL) | 4096 | ltx-rs (LTX-1), fastvideo-rs (LTX-1) | backend ready (cudarc T5 kind), parity gate open |
+| `/gemma-4` | `gemma-4@v1` (Gemma 4, 49 stacked states) | 188160 | ltx-rs (LTX-2.5), fastvideo-rs (LTX) | backend ready (cudarc), parity gate open |
+| `/qwen3-vl-32b` | `qwen3-vl-32b@v1` (Qwen3-VL-32B, layer 50) | 5120 | h3-rs, fastvideo-rs (H3) | backend ready (cudarc, text-only), parity gate open |
 | `/clip-l` | `clip-l@v1` | 768 | misc | mock only |
 
 Embeddings are **not interchangeable across paths** — each DiT family
@@ -78,9 +78,9 @@ so Redis sharing works across every consumer of the same encoder.
    expectations.
 1. Deploy `/umt5-xxl` origin (Cloud Run L4 or GKE; see
    `deploy/cloud-run/`, `deploy/gke/`) with real weights; pass the
-   candle parity gate.
+   parity gate.
 2. Same for `/t5-xxl` (T5 v1.1 XXL weights; `model_type: "t5"` config
-   selects the plain-T5 math in the candle backend) if LTX-1 is still
+   selects the plain-T5 math in the cudarc backend) if LTX-1 is still
    served.
 3. Set `ORIGIN_*` vars and deploy the gateway Worker — this creates
    the `text-encoding.media.gia.sh` route.
