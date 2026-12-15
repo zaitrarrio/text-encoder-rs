@@ -62,7 +62,7 @@
       "value": "8790"
     }
   ],
-  "imageName": "ghcr.io/zaitrarrio/text-encoder-rs:cuda",
+  "imageName": "ghcr.io/zaitrarrio/text-encoder-rs:cuda-sm89",
   "isPublic": false,
   "name": "text-encoder-rs-cuda",
   "ports": [

@@ -8,7 +8,7 @@
 #                REDIS_HOST          reachable Redis; unset = CACHE=memory
 #                REDIS_PORT          default 6379
 #                GPU_TYPE            e.g. "NVIDIA GeForce RTX 4090"
-#                IMAGE               default ghcr.io/zaitrarrio/text-encoder-rs:cuda
+#                IMAGE               default ghcr.io/zaitrarrio/text-encoder-rs:cuda-sm89
 #                CONFIRM_CREATE=1    actually run runpodctl create (default:
 #                                     print the steps and stop)
 #
@@ -19,7 +19,7 @@
 # opt in after checking `runpodctl create pod --help` on your version.
 set -eu
 
-IMAGE="${IMAGE:-ghcr.io/zaitrarrio/text-encoder-rs:cuda}"
+IMAGE="${IMAGE:-ghcr.io/zaitrarrio/text-encoder-rs:cuda-sm89}"
 GPU_TYPE="${GPU_TYPE:-NVIDIA GeForce RTX 4090}"
 REDIS_PORT="${REDIS_PORT:-6379}"
 

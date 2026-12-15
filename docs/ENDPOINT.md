@@ -69,6 +69,10 @@ so Redis sharing works across every consumer of the same encoder.
 
 ## Going live checklist
 
+0. Publish images: dispatch `.github/workflows/publish-images.yml`
+   (default sm89 + sm120) so `ghcr.io/zaitrarrio/text-encoder-rs:cuda-sm89`
+   (umt5/t5 on L4) and `:cuda-sm120` (gemma/qwen on RTX PRO 6000;
+   `:cuda-sm80` on A100) exist. No CUDA image is published until then.
 1. Deploy `/umt5-xxl` origin (Cloud Run L4 or GKE; see
    `deploy/cloud-run/`, `deploy/gke/`) with real weights; pass the
    candle parity gate.

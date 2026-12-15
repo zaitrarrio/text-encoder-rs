@@ -8,7 +8,7 @@
 #                MODEL_URL      tarball URL for weights
 #                REDIS_HOST     reachable Redis; unset = CACHE=memory
 #                REDIS_PORT     default 6379
-#                IMAGE          default ghcr.io/zaitrarrio/text-encoder-rs:cuda
+#                IMAGE          default ghcr.io/zaitrarrio/text-encoder-rs:cuda-sm89
 #                DISK_GB        default 40 (image + ~11 GB weights)
 #                MIN_GPU_RAM_GB default 24
 #                MIN_RELIABILITY default 0.98
@@ -19,7 +19,7 @@
 # if a search errors, check `vastai search offers --help`.
 set -eu
 
-IMAGE="${IMAGE:-ghcr.io/zaitrarrio/text-encoder-rs:cuda}"
+IMAGE="${IMAGE:-ghcr.io/zaitrarrio/text-encoder-rs:cuda-sm89}"
 DISK_GB="${DISK_GB:-40}"
 REDIS_PORT="${REDIS_PORT:-6379}"
 MIN_GPU_RAM_GB="${MIN_GPU_RAM_GB:-24}"
