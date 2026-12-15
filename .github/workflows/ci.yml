@@ -24,16 +24,33 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Format check
         run: cargo fmt --all -- --check
-      # Default features only (mock + CPU reference). The `cuda` feature needs
-      # nvcc and the `tpu` feature needs the PJRT toolchain, neither of
-      # which exists on GitHub-hosted runners; those builds happen in
-      # Dockerfile.cuda / Dockerfile.tpu instead.
+      # Default features only (mock + CPU reference). The `cuda` feature
+      # is compile-checked in the cuda-check job below (dynamic-loading
+      # needs no toolkit); the `tpu` feature needs the PJRT toolchain
+      # and builds in Dockerfile.tpu instead.
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Test
         run: cargo test --workspace
       - name: Build server (release)
         run: cargo build --release -p encoder-server
+
+  cuda-check:
+    name: clippy (cuda feature, no toolkit)
+    runs-on: ubuntu-latest
+    env:
+      # cudarc 0.17.8's build script panics on nvcc 13.4; pin 13.0 like
+      # fastvideo. Dynamic-loading means no CUDA toolkit/GPU is needed
+      # to compile-check.
+      CUDARC_CUDA_VERSION: "13000"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Clippy with cuda feature
+        run: cargo clippy -p encoder-server --features cuda -- -D warnings
 
   docker-cpu:
     name: Docker build (cpu image)
@@ -50,9 +67,8 @@ jobs:
           tags: ghcr.io/zaitrarrio/text-encoder-rs:cpu
           cache-from: type=gha
           cache-to: type=gha,mode=max
-      # Publishing :cpu/:cuda/:tpu to GHCR is a manual/release step for now;
-      # the cuda and tpu images additionally need a CUDA-capable builder
-      # (compute-cap arg) and are not built in CI.
+      # Publishing to GHCR is manual dispatch (publish-images.yml);
+      # the cuda/tpu images are not built in CI.
 
   python-client:
     runs-on: ubuntu-latest

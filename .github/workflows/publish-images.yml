@@ -1,17 +1,14 @@
-# Builds and pushes per-compute-capability CUDA images to GHCR on manual
-# dispatch: ghcr.io/zaitrarrio/text-encoder-rs:cuda-sm<cap> (+ -<sha>).
-# Caps: 80=A100, 86=RTX 3090/A10, 89=L4/RTX 4090, 90=H100,
-# 120=RTX PRO 6000 (Blackwell). All legs CUDA 13.4.3, matching fastvideo.
-# Default dispatch: sm89 (umt5/t5 on L4) + sm120 (gemma/qwen).
+# Builds and pushes the CUDA image to GHCR on manual dispatch:
+#   ghcr.io/zaitrarrio/text-encoder-rs:base-cuda  (shared base layer)
+#   ghcr.io/zaitrarrio/text-encoder-rs:cuda       (+ :cuda-<sha>)
+# One image for every GPU: AOT cubins for sm_80/86/89/90/120 ship inside
+# it, NVRTC covers unknown SMs. CUDA 13.4.3, matching fastvideo.
+# The base layer is built/pushed first and reused via registry cache,
+# so encoder-only changes don't rebuild the CUDA base.
 name: Publish images
 
 on:
   workflow_dispatch:
-    inputs:
-      caps:
-        description: "Comma-separated compute caps to build"
-        default: "89,120"
-        required: true
 
 permissions:
   contents: read
@@ -19,52 +16,37 @@ permissions:
 
 jobs:
   cuda:
-    name: CUDA image (sm${{ matrix.cap }})
+    name: CUDA image
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - cap: "80"
-            cuda_version: "13.4.3"
-          - cap: "86"
-            cuda_version: "13.4.3"
-          - cap: "89"
-            cuda_version: "13.4.3"
-          - cap: "90"
-            cuda_version: "13.4.3"
-          - cap: "120"
-            cuda_version: "13.4.3"
     steps:
-      - name: Skip caps not requested
-        id: gate
-        run: |
-          case ",${{ inputs.caps }}," in
-            *",${{ matrix.cap }},"*) echo "run=true" >> "$GITHUB_OUTPUT" ;;
-            *) echo "run=false" >> "$GITHUB_OUTPUT" ;;
-          esac
       - uses: actions/checkout@v4
-        if: steps.gate.outputs.run == 'true'
       - uses: docker/setup-buildx-action@v3
-        if: steps.gate.outputs.run == 'true'
       - uses: docker/login-action@v3
-        if: steps.gate.outputs.run == 'true'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build and push
-        if: steps.gate.outputs.run == 'true'
+      - name: Build and push base-cuda layer
         uses: docker/build-push-action@v6
         with:
           context: .
           file: Dockerfile.cuda
+          target: base-cuda
           push: true
-          build-args: |
-            CUDA_COMPUTE_CAP=${{ matrix.cap }}
-            CUDA_VERSION=${{ matrix.cuda_version }}
+          tags: ghcr.io/zaitrarrio/text-encoder-rs:base-cuda
+          cache-from: type=registry,ref=ghcr.io/zaitrarrio/text-encoder-rs:base-cuda
+          cache-to: type=gha,mode=max,scope=base-cuda
+      - name: Build and push cuda image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.cuda
+          target: runtime
+          push: true
           tags: |
-            ghcr.io/zaitrarrio/text-encoder-rs:cuda-sm${{ matrix.cap }}
-            ghcr.io/zaitrarrio/text-encoder-rs:cuda-sm${{ matrix.cap }}-${{ github.sha }}
-          cache-from: type=gha,scope=cuda-sm${{ matrix.cap }}
-          cache-to: type=gha,mode=max,scope=cuda-sm${{ matrix.cap }}
+            ghcr.io/zaitrarrio/text-encoder-rs:cuda
+            ghcr.io/zaitrarrio/text-encoder-rs:cuda-${{ github.sha }}
+          cache-from: |
+            type=registry,ref=ghcr.io/zaitrarrio/text-encoder-rs:base-cuda
+            type=gha,scope=cuda
+          cache-to: type=gha,mode=max,scope=cuda

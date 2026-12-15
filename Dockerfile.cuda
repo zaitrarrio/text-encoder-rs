@@ -1,23 +1,38 @@
-# CUDA image for RunPod / Vast / any NVIDIA host (needs nvidia-container-toolkit).
+# CUDA image, multi-layer like the fastvideo models. One image for every
+# GPU: kernels are AOT-compiled to per-SM cubins inside the image
+# (sm_80/86/89/90/120) and the runtime falls back to NVRTC for unknown
+# SMs, so there are no per-cap tags.
 #   docker build -f Dockerfile.cuda -t ghcr.io/zaitrarrio/text-encoder-rs:cuda .
 #
-# Builder combo: nvidia/cuda devel image (nvcc + CUDA headers/libs that the
-# cudarc build needs at compile time) + rustup-installed stable Rust.
-# The plain rust image has no CUDA toolkit, so it cannot build --features cuda.
+# Layers, slowest-changing first:
+#   base-cuda  CUDA 13.4 runtime + system deps + non-root user.
+#              Published as :base-cuda by the publish workflow and
+#              reused via cache, so encoder changes never rebuild it.
+#   builder    CUDA devel + Rust; dependency build cached separately
+#              from app source (manifests first, stub sources), then
+#              the real build + AOT cubins via scripts/build-cubins.sh.
+#   runtime    FROM base-cuda + binary + cubins + entrypoint only.
 #
-# CUDA_COMPUTE_CAP must match the target GPU family because the build machine
-# usually has no GPU for cudarc to probe:
-#   80 = A100   86 = RTX 3090 / A10   89 = RTX 4090 / L4   90 = H100
-#   120 = RTX PRO 6000 / RTX 50 (Blackwell)
 # CUDA matches the fastvideo models: 13.4 on ubuntu24.04 (their pods pin
 # CUDA 13.4 / cuBLAS 13.8; a 13.0 image aborted cudarc on cuBLAS symbols).
-# Override: docker build --build-arg CUDA_COMPUTE_CAP=120 --build-arg CUDA_VERSION=13.4.3 ...
-# Published per-cap by .github/workflows/publish-images.yml (manual dispatch).
+# CUDARC_CUDA_VERSION=13000 is required: cudarc 0.17.8's build script
+# panics on nvcc 13.4 ("Unsupported cuda toolkit version", table tops
+# out at 13.0); fastvideo pins the same value in every CUDA build.
 ARG CUDA_VERSION=13.4.3
+
+# ---- base-cuda: shared runtime base, changes rarely ----
+FROM nvidia/cuda:${CUDA_VERSION}-runtime-ubuntu24.04 AS base-cuda
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl tar libssl3 \
+ && rm -rf /var/lib/apt/lists/* \
+ && useradd --system --uid 10001 --create-home encoder \
+ && mkdir -p /models /usr/local/share/text-encoder/kernels \
+ && chown encoder:encoder /models
+
+# ---- builder: toolchain + deps (cached) + app + AOT cubins ----
 FROM nvidia/cuda:${CUDA_VERSION}-devel-ubuntu24.04 AS builder
-ARG CUDA_COMPUTE_CAP=89
 ENV CUDA_HOME=/usr/local/cuda \
-    CUDA_COMPUTE_CAP=${CUDA_COMPUTE_CAP} \
+    CUDARC_CUDA_VERSION=13000 \
     PATH=/root/.cargo/bin:/usr/local/cuda/bin:${PATH}
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
@@ -26,22 +41,35 @@ RUN apt-get update \
  && curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
       | sh -s -- -y --profile minimal --default-toolchain stable
 WORKDIR /build
-COPY Cargo.toml Cargo.lock* ./
-COPY crates ./crates
+# Dependencies first: manifests + stub sources, so this layer only
+# rebuilds when Cargo.toml/Cargo.lock change, not on encoder edits.
+COPY Cargo.toml Cargo.lock ./
+COPY crates/encoder-core/Cargo.toml crates/encoder-core/Cargo.toml
+COPY crates/encoder-client/Cargo.toml crates/encoder-client/Cargo.toml
+COPY crates/encoder-cuda/Cargo.toml crates/encoder-cuda/Cargo.toml
+COPY crates/encoder-server/Cargo.toml crates/encoder-server/Cargo.toml
+COPY crates/encoder-tpu/Cargo.toml crates/encoder-tpu/Cargo.toml
+RUN for c in encoder-core encoder-client encoder-cuda encoder-tpu; do \
+      mkdir -p crates/$c/src && echo '' > crates/$c/src/lib.rs; done \
+ && mkdir -p crates/encoder-server/src \
+ && echo 'fn main() {}' > crates/encoder-server/src/main.rs
 RUN --mount=type=cache,target=/root/.cargo/registry \
     --mount=type=cache,target=/build/target \
-    cargo build --release -p encoder-server --features cuda \
- && cp target/release/text-encoder-server /usr/local/bin/text-encoder-server
+    cargo build --release -p encoder-server --features cuda || true
+# Real source; touch so cargo rebuilds workspace crates, deps stay cached.
+COPY crates ./crates
+COPY scripts/build-cubins.sh ./scripts/build-cubins.sh
+RUN --mount=type=cache,target=/root/.cargo/registry \
+    --mount=type=cache,target=/build/target \
+    find crates -name '*.rs' -exec touch {} + \
+ && cargo build --release -p encoder-server --features cuda \
+ && cp target/release/text-encoder-server /usr/local/bin/text-encoder-server \
+ && sh scripts/build-cubins.sh /usr/local/share/text-encoder/kernels
 
-ARG CUDA_VERSION
-FROM nvidia/cuda:${CUDA_VERSION}-runtime-ubuntu24.04 AS runtime
-RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates curl tar libssl3 \
- && rm -rf /var/lib/apt/lists/* \
- && useradd --system --uid 10001 --create-home encoder \
- && mkdir -p /models \
- && chown encoder:encoder /models
+# ---- runtime: base + binary + cubins ----
+FROM base-cuda AS runtime
 COPY --from=builder /usr/local/bin/text-encoder-server /usr/local/bin/text-encoder-server
+COPY --from=builder /usr/local/share/text-encoder/kernels /usr/local/share/text-encoder/kernels
 COPY deploy/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh
 USER encoder
@@ -54,6 +82,7 @@ ENV PORT=8790 \
     DTYPE=bf16 \
     MODEL_DIR=/models \
     CACHE=memory \
+    KERNEL_CUBIN_DIR=/usr/local/share/text-encoder/kernels \
     NVIDIA_VISIBLE_DEVICES=all \
     NVIDIA_DRIVER_CAPABILITIES=compute,utility
 VOLUME ["/models"]

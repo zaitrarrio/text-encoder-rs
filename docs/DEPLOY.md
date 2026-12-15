@@ -33,14 +33,34 @@ Images are placeholders until published. Build and push manually:
 ```bash
 docker build -f Dockerfile.cpu  -t ghcr.io/zaitrarrio/text-encoder-rs:cpu  .
 docker build -f Dockerfile.cuda -t ghcr.io/zaitrarrio/text-encoder-rs:cuda .
-# match the target GPU: 86=3090/A10, 89=4090/L4 (default), 90=H100
 docker build -f Dockerfile.tpu  -t ghcr.io/zaitrarrio/text-encoder-rs:tpu  .
 docker push ghcr.io/zaitrarrio/text-encoder-rs:cpu   # etc.
 ```
 
-CI builds the cpu image and runs fmt/clippy/test on default features; the
-`cuda` feature needs nvcc and the `tpu` feature needs the PJRT toolchain,
-so those compile in their Dockerfiles, not in CI.
+CI builds the cpu image, runs fmt/clippy/test on default features, and
+clippy-checks the `cuda` feature (dynamic-loading + pinned
+`CUDARC_CUDA_VERSION=13000`, no toolkit needed). The `tpu` feature needs
+the PJRT toolchain and compiles in its Dockerfile.
+
+### CUDA image layers
+
+`Dockerfile.cuda` is multi-layer, slowest-changing first, like fastvideo:
+
+- **`base-cuda`** — CUDA 13.4 runtime + system deps + non-root user.
+  Published as `:base-cuda`; the publish workflow builds/pushes it first
+  and reuses it via registry cache, so encoder-only changes never
+  rebuild the CUDA base.
+- **`builder`** — CUDA devel + Rust. Dependencies build in their own
+  layer (manifests + stub sources) so app edits don't rebuild crates.io
+  deps; then the real build, then AOT kernel cubins.
+- **`runtime`** — `FROM base-cuda` + binary + cubins + entrypoint only.
+
+One `:cuda` image runs on every GPU: kernels
+(`crates/encoder-cuda/kernels/kernels.cu`) are AOT-compiled at image
+build time to cubins for sm_80/86/89/90/120
+(`scripts/build-cubins.sh`, same flags as the runtime NVRTC path) and
+shipped in the image; at startup the backend loads the cubin matching
+the device, falling back to NVRTC for unknown SMs. No per-cap tags.
 
 ## Weights and artifacts
 
@@ -68,6 +88,7 @@ deploy scripts.
 | `TOKENIZER_PATH` | — | tokenizer file if not inside `MODEL_DIR` |
 | `CONFIG_PATH` | — | optional HF `config.json` |
 | `DTYPE` | `bf16` in cuda image | `bf16` \| `f32` |
+| `KERNEL_CUBIN_DIR` | `/usr/local/share/text-encoder/kernels` in cuda image | AOT cubin dir; missing cubin ⇒ NVRTC fallback |
 | `TPU_ARTIFACT_DIR` | `/artifacts` in tpu image | compiled PJRT artifacts |
 | `PJRT_PLUGIN_PATH` | `/lib/libtpu.so` | host libtpu, bind-mounted on TPU VMs |
 | `ENCODER_ID` | `umt5-xxl@v1` | versioned encoder id; namespaces the cache |

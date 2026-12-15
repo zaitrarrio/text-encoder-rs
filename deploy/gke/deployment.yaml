@@ -37,7 +37,7 @@ spec:
       containers:
         - name: encoder
           # Build/publish Dockerfile.cuda first; placeholder until then.
-          image: ghcr.io/zaitrarrio/text-encoder-rs:cuda-sm89
+          image: ghcr.io/zaitrarrio/text-encoder-rs:cuda
           ports:
             - containerPort: 8790
           env:

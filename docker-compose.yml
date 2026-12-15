@@ -50,8 +50,6 @@ services:
   #   build:
   #     context: .
   #     dockerfile: Dockerfile.cuda
-  #     args:
-  #       CUDA_COMPUTE_CAP: "89"   # 86=3090/A10, 89=4090/L4, 90=H100
   #   image: ghcr.io/zaitrarrio/text-encoder-rs:cuda
   #   environment:
   #     PORT: "8790"

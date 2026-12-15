@@ -1,6 +1,7 @@
 //! CUDA backend on cudarc 0.17 — same version and approach as the
 //! fastvideo models: dynamic-loading, cuBLAS bf16 GEMMs (f32 compute),
-//! NVRTC-compiled kernels for norm/softmax/RoPE/gating/gather, weights
+//! kernels for norm/softmax/RoPE/gating/gather (AOT cubins per SM when
+//! shipped in the image, NVRTC fallback otherwise), weights
 //! resident on device in bf16, one stream, event tracking disabled.
 //!
 //! NOT runtime-verified yet: no GPU on the dev VM. The CPU backend in
@@ -12,7 +13,7 @@ use cudarc::cublas::{CudaBlas, Gemm, GemmConfig, StridedBatchedConfig};
 use cudarc::driver::{
     CudaContext, CudaFunction, CudaSlice, CudaStream, LaunchConfig, PushKernelArg,
 };
-use cudarc::nvrtc::{compile_ptx_with_opts, CompileOptions};
+use cudarc::nvrtc::{compile_ptx_with_opts, CompileOptions, Ptx};
 use encoder_core::{Error, Result};
 use half::bf16;
 use std::collections::HashMap;
@@ -22,200 +23,7 @@ fn cerr<E: std::fmt::Display>(ctx: &str) -> impl Fn(E) -> Error + '_ {
     move |e| Error::Msg(format!("cuda {ctx}: {e}"))
 }
 
-const KERNEL_SRC: &str = r#"
-#include <cuda_bf16.h>
-#include <math.h>
-
-__device__ __forceinline__ float bf2f(__nv_bfloat16 v) { return __bfloat162float(v); }
-__device__ __forceinline__ __nv_bfloat16 f2bf(float v) { return __float2bfloat16(v); }
-
-extern "C" __global__ void embed_gather(const __nv_bfloat16* table, const unsigned int* ids,
-                                        __nv_bfloat16* out, int rows, int dim, float scale) {
-    int r = blockIdx.x;
-    if (r >= rows) return;
-    const __nv_bfloat16* src = table + (size_t)ids[r] * dim;
-    __nv_bfloat16* dst = out + (size_t)r * dim;
-    for (int i = threadIdx.x; i < dim; i += blockDim.x) dst[i] = f2bf(bf2f(src[i]) * scale);
-}
-
-extern "C" __global__ void rms_rows(const __nv_bfloat16* x, const __nv_bfloat16* w, int has_w,
-                                    __nv_bfloat16* out, int rows, int dim, float eps) {
-    int r = blockIdx.x;
-    if (r >= rows) return;
-    const __nv_bfloat16* row = x + (size_t)r * dim;
-    __shared__ float sdata[256];
-    float acc = 0.0f;
-    for (int i = threadIdx.x; i < dim; i += blockDim.x) { float v = bf2f(row[i]); acc += v * v; }
-    sdata[threadIdx.x] = acc;
-    __syncthreads();
-    for (int s = blockDim.x / 2; s > 0; s >>= 1) {
-        if (threadIdx.x < s) sdata[threadIdx.x] += sdata[threadIdx.x + s];
-        __syncthreads();
-    }
-    float inv = rsqrtf(sdata[0] / (float)dim + eps);
-    __nv_bfloat16* dst = out + (size_t)r * dim;
-    for (int i = threadIdx.x; i < dim; i += blockDim.x) {
-        float wi = has_w ? bf2f(w[i]) : 1.0f;
-        dst[i] = f2bf(bf2f(row[i]) * inv * wi);
-    }
-}
-
-// x [batch*seq, heads*hd]: per-head RMS norm, then rotate-half RoPE when
-// rotated > 0 (pairs >= rotated stay unrotated: Gemma proportional RoPE).
-extern "C" __global__ void head_norm_rope(const __nv_bfloat16* x, const __nv_bfloat16* w,
-                                          int has_w, __nv_bfloat16* out, int batch, int seq,
-                                          int heads, int hd, float eps, double theta,
-                                          int rotated) {
-    int idx = blockIdx.x;  // (batch*seq*heads) rows
-    int total = batch * seq * heads;
-    if (idx >= total) return;
-    int pos = (idx / heads) % seq;
-    const __nv_bfloat16* row = x + (size_t)idx * hd;
-    __shared__ float sdata[256];
-    float acc = 0.0f;
-    for (int i = threadIdx.x; i < hd; i += blockDim.x) { float v = bf2f(row[i]); acc += v * v; }
-    sdata[threadIdx.x] = acc;
-    __syncthreads();
-    for (int s = blockDim.x / 2; s > 0; s >>= 1) {
-        if (threadIdx.x < s) sdata[threadIdx.x] += sdata[threadIdx.x + s];
-        __syncthreads();
-    }
-    float inv = rsqrtf(sdata[0] / (float)hd + eps);
-    __nv_bfloat16* dst = out + (size_t)idx * hd;
-    int half = hd / 2;
-    for (int i = threadIdx.x; i < hd; i += blockDim.x) {
-        float wi = has_w ? bf2f(w[i]) : 1.0f;
-        float v = bf2f(row[i]) * inv * wi;
-        if (rotated > 0) {
-            int pair = i < half ? i : i - half;
-            float inv_freq = pair < rotated
-                ? (float)(1.0 / pow(theta, (2.0 * pair) / (double)hd)) : 0.0f;
-            float a = (float)pos * inv_freq;
-            float c = cosf(a), s = sinf(a);
-            int j = i < half ? i + half : i - half;
-            float wj = has_w ? bf2f(w[j]) : 1.0f;
-            float vj = bf2f(row[j]) * inv * wj;
-            v = (i < half) ? (v * c - vj * s) : (v * c + vj * s);
-        }
-        dst[i] = f2bf(v);
-    }
-}
-
-extern "C" __global__ void add(const __nv_bfloat16* a, const __nv_bfloat16* b,
-                               __nv_bfloat16* out, int n) {
-    int i = blockIdx.x * blockDim.x + threadIdx.x;
-    if (i < n) out[i] = f2bf(bf2f(a[i]) + bf2f(b[i]));
-}
-
-extern "C" __global__ void scale(const __nv_bfloat16* a, __nv_bfloat16* out, int n, float s) {
-    int i = blockIdx.x * blockDim.x + threadIdx.x;
-    if (i < n) out[i] = f2bf(bf2f(a[i]) * s);
-}
-
-// kind 0 = gelu_tanh(a)*b, 1 = silu(a)*b
-extern "C" __global__ void gate_mul(const __nv_bfloat16* a, const __nv_bfloat16* b,
-                                    __nv_bfloat16* out, int n, int kind) {
-    int i = blockIdx.x * blockDim.x + threadIdx.x;
-    if (i >= n) return;
-    float x = bf2f(a[i]);
-    float g = kind == 0
-        ? 0.5f * x * (1.0f + tanhf(0.79788456f * (x + 0.044715f * x * x * x)))
-        : x / (1.0f + expf(-x));
-    out[i] = f2bf(g * bf2f(b[i]));
-}
-
-// x [batch, seq, heads, hd] -> y [batch, heads, seq, hd]; when kv_heads <
-// heads the source head is h*kv_heads/heads (GQA expansion).
-extern "C" __global__ void transpose_heads(const __nv_bfloat16* x, __nv_bfloat16* y,
-                                           int batch, int seq, int heads, int kv_heads, int hd) {
-    int idx = blockIdx.x * blockDim.x + threadIdx.x;
-    int total = batch * heads * seq * hd;
-    if (idx >= total) return;
-    int d = idx % hd;
-    int pos = (idx / hd) % seq;
-    int h = (idx / (hd * seq)) % heads;
-    int b = idx / (hd * seq * heads);
-    int kvh = h * kv_heads / heads;
-    y[idx] = x[(((size_t)b * seq + pos) * kv_heads + kvh) * hd + d];
-}
-
-// ctx_t [batch, heads, hd, seq] -> y [batch, seq, heads, hd]
-extern "C" __global__ void transpose_ctx(const __nv_bfloat16* x, __nv_bfloat16* y,
-                                         int batch, int seq, int heads, int hd) {
-    int idx = blockIdx.x * blockDim.x + threadIdx.x;
-    int total = batch * seq * heads * hd;
-    if (idx >= total) return;
-    int d = idx % hd;
-    int h = (idx / hd) % heads;
-    int pos = (idx / (hd * heads)) % seq;
-    int b = idx / (hd * heads * seq);
-    y[idx] = x[(((size_t)b * heads + h) * hd + d) * seq + pos];
-}
-
-// In-place softmax over score rows [batch*heads*seq, seq], applying the
-// score scale, optional UMT5/T5 relative bias, padding mask (lens) and
-// causal mask. bias is [buckets, heads]; bucket_idx is [seq*seq].
-extern "C" __global__ void softmax_rows(__nv_bfloat16* scores, const int* lens,
-                                        const __nv_bfloat16* bias, const unsigned int* bucket_idx,
-                                        int has_bias, int batch, int seq, int heads,
-                                        int causal, float scale) {
-    int row = blockIdx.x;
-    int total = batch * heads * seq;
-    if (row >= total) return;
-    int i = row % seq;
-    int h = (row / seq) % heads;
-    int b = row / (seq * heads);
-    __nv_bfloat16* s = scores + (size_t)row * seq;
-    __shared__ float sdata[256];
-    float mx = -1e30f;
-    for (int j = threadIdx.x; j < seq; j += blockDim.x) {
-        float v = -1e30f;
-        if (j < lens[b] && (!causal || j <= i)) {
-            v = bf2f(s[j]) * scale;
-            if (has_bias) v += bf2f(bias[(size_t)bucket_idx[i * seq + j] * heads + h]);
-        }
-        mx = fmaxf(mx, v);
-    }
-    sdata[threadIdx.x] = mx;
-    __syncthreads();
-    for (int t = blockDim.x / 2; t > 0; t >>= 1) {
-        if (threadIdx.x < t) sdata[threadIdx.x] = fmaxf(sdata[threadIdx.x], sdata[threadIdx.x + t]);
-        __syncthreads();
-    }
-    mx = sdata[0];
-    float acc = 0.0f;
-    for (int j = threadIdx.x; j < seq; j += blockDim.x) {
-        float v = 0.0f;
-        if (j < lens[b] && (!causal || j <= i)) {
-            float sv = bf2f(s[j]) * scale;
-            if (has_bias) sv += bf2f(bias[(size_t)bucket_idx[i * seq + j] * heads + h]);
-            v = expf(sv - mx);
-        }
-        // Stash unnormalized probs back as bf16; renormalized below.
-        s[j] = f2bf(v);
-        acc += v;
-    }
-    sdata[threadIdx.x] = acc;
-    __syncthreads();
-    for (int t = blockDim.x / 2; t > 0; t >>= 1) {
-        if (threadIdx.x < t) sdata[threadIdx.x] += sdata[threadIdx.x + t];
-        __syncthreads();
-    }
-    float inv = 1.0f / sdata[0];
-    for (int j = threadIdx.x; j < seq; j += blockDim.x) s[j] = f2bf(bf2f(s[j]) * inv);
-}
-
-// Copy one state [rows, hidden] into stacked [rows, states*hidden] at
-// state offset s.
-extern "C" __global__ void stack_state(const __nv_bfloat16* state, __nv_bfloat16* out,
-                                       int rows, int hidden, int states, int s) {
-    int idx = blockIdx.x * blockDim.x + threadIdx.x;
-    if (idx >= rows * hidden) return;
-    int r = idx / hidden;
-    int d = idx % hidden;
-    out[((size_t)r * states + s) * hidden + d] = state[idx];
-}
-"#;
+const KERNEL_SRC: &str = include_str!("../kernels/kernels.cu");
 
 pub struct CudaBackend {
     ctx: Arc<CudaContext>,
@@ -257,8 +65,29 @@ impl CudaBackend {
             fmad: Some(true),
             ..Default::default()
         };
-        let ptx = compile_ptx_with_opts(KERNEL_SRC, opts).map_err(cerr("nvrtc"))?;
-        let module = ctx.load_module(ptx).map_err(cerr("load module"))?;
+        // AOT first: the image ships cubins for known SMs (built by
+        // scripts/build-cubins.sh with the same flags as the NVRTC opts
+        // above); load_module on a file path is cuModuleLoad, which
+        // accepts a cubin directly. Unknown SM or missing cubin falls
+        // back to NVRTC compiling kernels.cu for the actual device.
+        let cubin_dir = std::env::var("KERNEL_CUBIN_DIR")
+            .unwrap_or_else(|_| "/usr/local/share/text-encoder/kernels".to_string());
+        let cubin =
+            std::path::Path::new(&cubin_dir).join(format!("sm{}{}.cubin", sm_major, sm_minor));
+        let module = if cubin.is_file() {
+            eprintln!("cuda kernels: AOT cubin {}", cubin.display());
+            ctx.load_module(Ptx::from_file(&cubin))
+                .map_err(cerr("load cubin"))?
+        } else {
+            eprintln!(
+                "cuda kernels: NVRTC compile for sm_{}{} (no cubin at {})",
+                sm_major,
+                sm_minor,
+                cubin.display()
+            );
+            let ptx = compile_ptx_with_opts(KERNEL_SRC, opts).map_err(cerr("nvrtc"))?;
+            ctx.load_module(ptx).map_err(cerr("load module"))?
+        };
         let mut fns = HashMap::new();
         for name in [
             "embed_gather",
