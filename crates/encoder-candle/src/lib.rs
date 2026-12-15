@@ -24,6 +24,13 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+mod decoder;
+pub mod gemma;
+pub mod qwen;
+
+pub use gemma::{GemmaConfig, GemmaEncoder};
+pub use qwen::{QwenConfig, QwenEncoder};
+
 use candle_core::{DType, Device, Tensor};
 use candle_nn::{Linear, Module, VarBuilder};
 use encoder_core::{Embedding, Encoder, Error, Result};

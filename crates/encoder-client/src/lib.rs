@@ -139,8 +139,10 @@ impl EmbeddingClient {
 
     /// Opt-in handshake: verify the endpoint serves this client's
     /// encoder. On Ok the endpoint is the default encoding source
-    /// ("use_by_default":true in the returned JSON); on Err the caller
-    /// falls back to local/precomputed embeddings.
+    /// ("use_by_default":true in the returned JSON) and the caller
+    /// must NOT download, copy, or load a local text encoder — the
+    /// endpoint is healthy, local weights stay off the box. On Err
+    /// the caller falls back to local/precomputed embeddings.
     pub fn check_in(&self, client: &str, encoder_id: &str) -> Result<String> {
         let body = format!(
             "{{\"client\":\"{}\",\"encoder_id\":\"{}\"}}",

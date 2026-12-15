@@ -235,12 +235,16 @@ class EmbeddingClient:
         local_fallback: str = "on_error",
     ):
         """``local_encoder`` is an optional in-process encoder (e.g.
-        ``local_jax.LocalJaxEncoder`` on a TPU host) with
-        ``encode(prompt) -> Embedding`` and ``encode_to_blob(prompt)``.
+        ``local_jax.LocalJaxEncoder`` on a TPU host), or a zero-arg
+        factory returning one. Pass a factory: it is invoked lazily,
+        only if the endpoint actually fails. RULE: after a successful
+        ``check_in`` the endpoint is healthy and the local encoder is
+        NEVER constructed, downloaded, copied, or loaded in this
+        process — endpoint errors propagate instead of falling back.
         ``local_fallback``: "on_error" (service first, local when it is
-        unreachable or 5xx), "prefer_local" (local before HTTP), or
-        "never". Local results write through to Redis + the local LRU
-        under the same cache key the service would use."""
+        unreachable or 5xx; only before/without a successful check-in),
+        "prefer_local" (local before HTTP; explicit opt-out of the
+        endpoint-first rule), or "never"."""
         # One URL, a comma-separated list, or a list of URLs. Multiple
         # endpoints = client-side load balancing across encoder replicas
         # (round-robin start, failover on connection error / 5xx), so
@@ -271,8 +275,10 @@ class EmbeddingClient:
         self.redis = _Redis(redis_host, redis_port) if redis_host else None
         if local_fallback not in ("on_error", "prefer_local", "never"):
             raise EncoderError(f"bad local_fallback {local_fallback!r}")
-        self.local_encoder = local_encoder
+        self._local_encoder_arg = local_encoder
+        self._local_encoder_obj = None
         self.local_fallback = local_fallback
+        self.endpoint_healthy = False
         self._local: "OrderedDict[str, bytes]" = OrderedDict()
         self._local_bytes = 0
         self._local_max = local_cache_bytes
@@ -341,7 +347,12 @@ class EmbeddingClient:
         if status != 200:
             raise EncoderError(
                 f"check-in failed {status}: {data.decode(errors='replace')}")
-        return json.loads(data)
+        result = json.loads(data)
+        if result.get("use_by_default"):
+            # Healthy endpoint: local encoder must not be downloaded,
+            # copied, or loaded from here on.
+            self.endpoint_healthy = True
+        return result
 
     def encoders(self) -> list:
         status, _, data = self._http("GET", "/v1/encoders")
@@ -383,8 +394,9 @@ class EmbeddingClient:
         if blob is None and self.redis is not None:
             blob = self.redis.get(key)
             source = "redis"
-        if blob is None and self.local_encoder is not None \
-                and self.local_fallback == "prefer_local":
+        if blob is None and self._local_encoder_arg is not None \
+                and self.local_fallback == "prefer_local" \
+                and not self.endpoint_healthy:
             blob, source = self._encode_local(key, prompt), "local-jax"
         if blob is None:
             try:
@@ -392,12 +404,11 @@ class EmbeddingClient:
                     "prompt": prompt, "encoder_id": encoder_id, "tenant": tenant,
                 })
             except OSError:
-                if self.local_encoder is None or self.local_fallback == "never":
+                if not self._local_available():
                     raise
                 status, headers, data = 503, {}, b""
             if status != 200:
-                if status >= 500 and self.local_encoder is not None \
-                        and self.local_fallback != "never":
+                if status >= 500 and self._local_available():
                     blob, source = self._encode_local(key, prompt), "local-jax"
                 else:
                     raise EncoderError(
@@ -416,8 +427,25 @@ class EmbeddingClient:
             tokens = pad_to
         return Embedding(tokens=tokens, dim=dim, data=data, source=source)
 
+    @property
+    def local_encoder_loaded(self) -> bool:
+        return self._local_encoder_obj is not None
+
+    def _get_local_encoder(self):
+        """Construct the local encoder on first actual need. Never
+        called after a successful check-in (see class docstring)."""
+        if self._local_encoder_obj is None:
+            arg = self._local_encoder_arg
+            self._local_encoder_obj = arg() if callable(arg) else arg
+        return self._local_encoder_obj
+
+    def _local_available(self) -> bool:
+        return (self._local_encoder_arg is not None
+                and self.local_fallback != "never"
+                and not self.endpoint_healthy)
+
     def _encode_local(self, key: str, prompt: str) -> bytes:
-        blob = self.local_encoder.encode_to_blob(prompt)
+        blob = self._get_local_encoder().encode_to_blob(prompt)
         if self.redis is not None:
             try:
                 self.redis.set(key, blob)

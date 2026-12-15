@@ -6,7 +6,8 @@
 // Origins are Worker vars (wrangler.toml [vars] or dashboard):
 //   ORIGIN_UMT5_XXL   e.g. https://umt5-encoder-xxxx.run.app
 //   ORIGIN_T5_XXL     e.g. https://t5-encoder-xxxx.run.app
-//   ORIGIN_QWEN3_VL   unset until the H3 encoder backend lands -> 501
+//   ORIGIN_QWEN3_VL   H3 Qwen3-VL deployment
+//   ORIGIN_GEMMA_4    LTX-2.5 Gemma 4 deployment
 //   ORIGIN_CLIP_L     optional
 //
 // Auth passes through untouched: origins enforce AUTH_TOKEN.
@@ -15,6 +16,7 @@ const ROUTES = {
   "umt5-xxl": "ORIGIN_UMT5_XXL",
   "t5-xxl": "ORIGIN_T5_XXL",
   "qwen3-vl-32b": "ORIGIN_QWEN3_VL",
+  "gemma-4": "ORIGIN_GEMMA_4",
   "clip-l": "ORIGIN_CLIP_L",
 };
 
@@ -22,9 +24,11 @@ const REGISTRY = [
   { encoder_id: "umt5-xxl@v1", path: "/umt5-xxl", dim: 4096, max_tokens: 512,
     models: ["wan", "fastwan", "strobe", "fastvideo-rs (wan)"] },
   { encoder_id: "t5-xxl@v1", path: "/t5-xxl", dim: 4096, max_tokens: 512,
-    models: ["ltx-rs", "fastvideo-rs (ltx)"] },
-  { encoder_id: "qwen3-vl-32b@v1", path: "/qwen3-vl-32b", dim: 5120, max_tokens: 512,
-    models: ["h3-rs", "fastvideo-rs (h3)"], status: "backend not yet implemented" },
+    models: ["ltx-rs (LTX-1)", "fastvideo-rs (ltx-1)"] },
+  { encoder_id: "gemma-4@v1", path: "/gemma-4", dim: 49 * 3840, max_tokens: 1024,
+    models: ["ltx-rs (LTX-2.5)", "fastvideo-rs (ltx)"] },
+  { encoder_id: "qwen3-vl-32b@v1", path: "/qwen3-vl-32b", dim: 5120, max_tokens: 1024,
+    models: ["h3-rs", "fastvideo-rs (h3)"] },
 ];
 
 function json(body, status = 200) {

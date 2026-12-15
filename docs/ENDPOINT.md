@@ -7,8 +7,9 @@ autoscaling), so a busy Wan fleet never queues behind LTX or H3.
 | Path | Encoder | Dim | Consumers | Status |
 |---|---|---|---|---|
 | `/umt5-xxl` | `umt5-xxl@v1` (UMT5-XXL) | 4096 | fastwan, strobe, fastvideo-rs (Wan) | backend ready (candle/TPU), parity gate open |
-| `/t5-xxl` | `t5-xxl@v1` (T5 v1.1 XXL) | 4096 | ltx-rs, fastvideo-rs (LTX) | backend ready (candle T5 kind), parity gate open |
-| `/qwen3-vl-32b` | `qwen3-vl-32b@v1` (Qwen3-VL-32B, layer 50) | 5120 | h3-rs, fastvideo-rs (H3) | **reserved path; backend not yet implemented** — gateway answers 501 |
+| `/t5-xxl` | `t5-xxl@v1` (T5 v1.1 XXL) | 4096 | ltx-rs (LTX-1), fastvideo-rs (LTX-1) | backend ready (candle T5 kind), parity gate open |
+| `/gemma-4` | `gemma-4@v1` (Gemma 4, 49 stacked states) | 188160 | ltx-rs (LTX-2.5), fastvideo-rs (LTX) | backend ready (candle), parity gate open |
+| `/qwen3-vl-32b` | `qwen3-vl-32b@v1` (Qwen3-VL-32B, layer 50) | 5120 | h3-rs, fastvideo-rs (H3) | backend ready (candle, text-only), parity gate open |
 | `/clip-l` | `clip-l@v1` | 768 | misc | mock only |
 
 Embeddings are **not interchangeable across paths** — each DiT family
@@ -22,7 +23,13 @@ a successful check-in:
 1. At startup the app calls `POST /{model}/v1/checkin`
    `{client: "fastwan", encoder_id: "umt5-xxl@v1"}` with the bearer token.
 2. `200 {use_by_default: true, dim, max_tokens, ...}` → the app uses the
-   endpoint as its default encoding source for the session.
+   endpoint as its default encoding source for the session, and must
+   **not download, copy, or load a local text encoder** — healthy
+   endpoint means local weights stay off the box entirely (no weight
+   download at startup, no copy into the image/volume, no load into
+   RAM/VRAM). The Python client enforces this: pass `local_encoder` as
+   a factory and it is never invoked after a successful check-in;
+   endpoint errors propagate instead of silently loading local.
 3. Any failure (unreachable, 401, 404 unknown encoder, 501 not deployed)
    → the app keeps its local/precomputed path. Check-in failure must
    never block generation.
@@ -66,11 +73,19 @@ so Redis sharing works across every consumer of the same encoder.
    `deploy/cloud-run/`, `deploy/gke/`) with real weights; pass the
    candle parity gate.
 2. Same for `/t5-xxl` (T5 v1.1 XXL weights; `model_type: "t5"` config
-   selects the plain-T5 math in the candle backend).
+   selects the plain-T5 math in the candle backend) if LTX-1 is still
+   served.
 3. Set `ORIGIN_*` vars and deploy the gateway Worker — this creates
    the `text-encoding.media.gia.sh` route.
 4. Each consumer opts in: fastwan, strobe, fastvideo-rs, ltx-rs call
    check-in at startup and default to the endpoint on success.
-5. h3-rs waits on the Qwen3-VL encoder backend; its path already
-   answers 501 with `use_by_default: false`, so h3 can wire check-in
-   now and flip automatically when the backend lands.
+5. Deploy `/gemma-4` (Gemma 4 weights, `ENCODER_KIND=gemma4`; output
+   is the 49 stacked states, [tokens, 188160] bf16 — large blobs,
+   ~376 KiB/token; running the LTX connectors server-side to shrink
+   this is a possible later step) and `/qwen3-vl-32b` (Qwen3-VL-32B
+   `text_encoder/` weights, `ENCODER_KIND=qwen3vl`, text-only prompts;
+   vision references are not served by this endpoint). Each needs its
+   parity gate against ltx-text / h3-text before production trust.
+   GPU sizing: Gemma 4 bf16 ~24 GB (RTX PRO 6000 / A100-40 class, L4
+   too small); Qwen3-VL first-50-layers bf16 ~48 GB (A100-80 /
+   RTX PRO 6000 class).

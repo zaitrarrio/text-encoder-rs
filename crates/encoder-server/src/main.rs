@@ -49,6 +49,8 @@ fn build_encoders(backend: &str) -> Result<Vec<Arc<dyn Encoder>>> {
                 Arc::new(MockEncoder::umt5(latency)) as Arc<dyn Encoder>,
                 Arc::new(MockEncoder::new("t5-xxl@v1", 4096, 512, latency)),
                 Arc::new(MockEncoder::new("clip-l@v1", 768, 77, latency / 8)),
+                Arc::new(MockEncoder::new("qwen3-vl-32b@v1", 5120, 1024, latency * 4)),
+                Arc::new(MockEncoder::new("gemma-4@v1", 49 * 3840, 1024, latency * 2)),
             ])
         }
         "candle" => {
@@ -65,33 +67,79 @@ fn build_encoders(backend: &str) -> Result<Vec<Arc<dyn Encoder>>> {
                         .to_str()
                         .unwrap_or("tokenizer.json"),
                 ));
-                let cfg = match std::env::var("CONFIG_PATH") {
-                    Ok(p) => encoder_candle::Umt5Config::from_hf_json(
-                        &std::fs::read_to_string(&p)
-                            .map_err(|e| Error::Msg(format!("CONFIG_PATH {p}: {e}")))?,
-                    )?,
-                    Err(_) => {
-                        let candidate = model_dir.join("config.json");
-                        if candidate.exists() {
-                            encoder_candle::Umt5Config::from_hf_json(&std::fs::read_to_string(
-                                &candidate,
-                            )?)?
-                        } else {
-                            encoder_candle::Umt5Config::xxl()
-                        }
-                    }
-                };
                 let device = encoder_candle::DeviceKind::parse(&env_or("DEVICE", "cuda"))?;
                 let bf16 = env_or("DTYPE", "bf16") == "bf16";
-                let encoder = encoder_candle::CandleEncoder::open(
-                    env_or("ENCODER_ID", "umt5-xxl@v1"),
-                    &tokenizer,
-                    &model_dir,
-                    cfg,
-                    device,
-                    bf16,
-                )?;
-                Ok(vec![Arc::new(encoder) as Arc<dyn Encoder>])
+                // ENCODER_KIND=umt5|t5|qwen3vl|gemma4; default from
+                // ENCODER_ID prefix, else umt5.
+                let kind = env_or("ENCODER_KIND", "");
+                let kind = if kind.is_empty() {
+                    match env_or("ENCODER_ID", "").split('@').next().unwrap_or("") {
+                        "t5-xxl" => "t5",
+                        "qwen3-vl-32b" => "qwen3vl",
+                        "gemma-4" => "gemma4",
+                        _ => "umt5",
+                    }
+                    .to_string()
+                } else {
+                    kind
+                };
+                let encoder: Arc<dyn Encoder> = match kind.as_str() {
+                    "qwen3vl" => Arc::new(encoder_candle::QwenEncoder::open(
+                        env_or("ENCODER_ID", "qwen3-vl-32b@v1"),
+                        &tokenizer,
+                        &model_dir,
+                        encoder_candle::QwenConfig::h3(),
+                        device,
+                        bf16,
+                    )?),
+                    "gemma4" => Arc::new(encoder_candle::GemmaEncoder::open(
+                        env_or("ENCODER_ID", "gemma-4@v1"),
+                        &tokenizer,
+                        &model_dir,
+                        encoder_candle::GemmaConfig::ltx25(),
+                        device,
+                        bf16,
+                    )?),
+                    "umt5" | "t5" => {
+                        let cfg = match std::env::var("CONFIG_PATH") {
+                            Ok(p) => encoder_candle::Umt5Config::from_hf_json(
+                                &std::fs::read_to_string(&p)
+                                    .map_err(|e| Error::Msg(format!("CONFIG_PATH {p}: {e}")))?,
+                            )?,
+                            Err(_) => {
+                                let candidate = model_dir.join("config.json");
+                                if candidate.exists() {
+                                    encoder_candle::Umt5Config::from_hf_json(
+                                        &std::fs::read_to_string(&candidate)?,
+                                    )?
+                                } else if kind == "t5" {
+                                    encoder_candle::Umt5Config::t5_xxl()
+                                } else {
+                                    encoder_candle::Umt5Config::xxl()
+                                }
+                            }
+                        };
+                        let default_id = if kind == "t5" {
+                            "t5-xxl@v1"
+                        } else {
+                            "umt5-xxl@v1"
+                        };
+                        Arc::new(encoder_candle::CandleEncoder::open(
+                            env_or("ENCODER_ID", default_id),
+                            &tokenizer,
+                            &model_dir,
+                            cfg,
+                            device,
+                            bf16,
+                        )?)
+                    }
+                    other => {
+                        return Err(Error::Msg(format!(
+                            "unknown ENCODER_KIND {other:?} (umt5|t5|qwen3vl|gemma4)"
+                        )))
+                    }
+                };
+                Ok(vec![encoder])
             }
             #[cfg(not(feature = "candle"))]
             Err(Error::Msg(

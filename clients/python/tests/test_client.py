@@ -200,3 +200,26 @@ class MultiEndpointTest(unittest.TestCase):
             self.assertEqual(client2.get("failover prompt").source, "hit")
         finally:
             service.server.shutdown()
+
+
+class HealthyEndpointSkipsLocalTest(unittest.TestCase):
+    def test_factory_never_called_after_check_in(self):
+        calls = []
+
+        def factory():
+            calls.append(1)
+            raise AssertionError("local encoder must not be constructed")
+
+        client = EmbeddingClient("http://127.0.0.1:8790/umt5-xxl",
+                                 local_encoder=factory)
+        client._http = lambda *a, **k: (200, {}, b'{"use_by_default": true}')
+        client.check_in("fastwan")
+        self.assertTrue(client.endpoint_healthy)
+        # Endpoint dies after check-in: error propagates, local stays unloaded.
+        def dead(*a, **k):
+            raise OSError("connection refused")
+        client._http = dead
+        with self.assertRaises(OSError):
+            client.get("a red fox")
+        self.assertEqual(calls, [])
+        self.assertFalse(client.local_encoder_loaded)
