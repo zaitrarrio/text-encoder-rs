@@ -220,6 +220,17 @@ impl EncoderService {
         service
     }
 
+    /// (id, dim, max_tokens) for every registered encoder.
+    pub fn encoder_info(&self) -> Vec<(String, usize, usize)> {
+        let mut info: Vec<_> = self
+            .encoders
+            .values()
+            .map(|e| (e.id().to_string(), e.dim(), e.max_tokens()))
+            .collect();
+        info.sort();
+        info
+    }
+
     pub fn encoder_ids(&self) -> Vec<String> {
         let mut ids: Vec<String> = self.encoders.keys().cloned().collect();
         ids.sort();

@@ -1,0 +1,16 @@
+name = "text-encoding-gateway"
+main = "gateway.js"
+compatibility_date = "2026-12-01"
+workers_dev = false
+
+# Path-based model routing on the shared hostname. Creating this route
+# is the step that makes text-encoding.media.gia.sh live; origins must
+# be set first or every model path answers 501.
+routes = [
+  { pattern = "text-encoding.media.gia.sh/*", zone_name = "gia.sh" },
+]
+
+[vars]
+# ORIGIN_UMT5_XXL = "https://<umt5 deployment>"
+# ORIGIN_T5_XXL = "https://<t5 deployment>"
+# ORIGIN_QWEN3_VL = ""  # unset until the H3 encoder backend lands

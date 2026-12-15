@@ -17,8 +17,15 @@ use std::time::Duration;
 
 type HttpResponse = (u16, Vec<(String, String)>, Vec<u8>);
 
+/// Canonical shared endpoint. Path selects the encoder model:
+/// /umt5-xxl (Wan/FastWan/Strobe), /t5-xxl (LTX), /qwen3-vl-32b (H3).
+/// This std-only client speaks plain HTTP, so Rust workers use the
+/// internal origin (http://host:8790/umt5-xxl) behind the gateway;
+/// the Python client speaks HTTPS to the public hostname directly.
+pub const DEFAULT_ENDPOINT: &str = "https://text-encoding.media.gia.sh";
+
 pub struct EmbeddingClient {
-    endpoints: Vec<(String, u16)>,
+    endpoints: Vec<(String, u16, String)>, // host, port, path prefix
     rr: std::sync::atomic::AtomicUsize,
     redis: Option<SharedCache>,
     auth_token: Option<String>,
@@ -37,16 +44,30 @@ impl EmbeddingClient {
             .map(str::trim)
             .filter(|u| !u.is_empty())
         {
+            if url.starts_with("https://") {
+                return Err(Error::Msg(format!(
+                    "encoder_url {url:?}: this client is plain-HTTP; use the internal origin behind {DEFAULT_ENDPOINT} (http://host:8790/<model>)"
+                )));
+            }
             let rest = url.strip_prefix("http://").ok_or_else(|| {
-                Error::Msg(format!("encoder_url must be http://host:port, got {url:?}"))
+                Error::Msg(format!(
+                    "encoder_url must be http://host:port[/model], got {url:?}"
+                ))
             })?;
             let rest = rest.trim_end_matches('/');
-            let endpoint = match rest.rsplit_once(':') {
+            // Path prefix selects the encoder model, e.g.
+            // http://encoder:8790/umt5-xxl
+            let (authority, prefix) = match rest.split_once('/') {
+                Some((a, p)) => (a, format!("/{p}")),
+                None => (rest, String::new()),
+            };
+            let endpoint = match authority.rsplit_once(':') {
                 Some((h, p)) => (
                     h.to_string(),
                     p.parse().map_err(|_| Error::Msg("bad port".into()))?,
+                    prefix,
                 ),
-                None => (rest.to_string(), 8790),
+                None => (authority.to_string(), 8790, prefix),
             };
             endpoints.push(endpoint);
         }
@@ -113,6 +134,35 @@ impl EmbeddingClient {
     pub fn prefetch(&self, prompt: &str, encoder_id: &str, tenant: &str) -> Result<String> {
         let body = request_json(prompt, encoder_id, tenant);
         let (_, _, resp) = self.http("POST", "/v1/prefetch", Some(&body))?;
+        Ok(String::from_utf8_lossy(&resp).into_owned())
+    }
+
+    /// Opt-in handshake: verify the endpoint serves this client's
+    /// encoder. On Ok the endpoint is the default encoding source
+    /// ("use_by_default":true in the returned JSON); on Err the caller
+    /// falls back to local/precomputed embeddings.
+    pub fn check_in(&self, client: &str, encoder_id: &str) -> Result<String> {
+        let body = format!(
+            "{{\"client\":\"{}\",\"encoder_id\":\"{}\"}}",
+            json::escape(client),
+            json::escape(encoder_id)
+        );
+        let (status, _, resp) = self.http("POST", "/v1/checkin", Some(&body))?;
+        if status != 200 {
+            return Err(Error::Msg(format!(
+                "check-in failed {status}: {}",
+                String::from_utf8_lossy(&resp)
+            )));
+        }
+        Ok(String::from_utf8_lossy(&resp).into_owned())
+    }
+
+    /// GET /v1/encoders as raw JSON.
+    pub fn encoders(&self) -> Result<String> {
+        let (status, _, resp) = self.http("GET", "/v1/encoders", None)?;
+        if status != 200 {
+            return Err(Error::Msg(format!("encoders failed: {status}")));
+        }
         Ok(String::from_utf8_lossy(&resp).into_owned())
     }
 
@@ -198,8 +248,8 @@ impl EmbeddingClient {
         let start = self.rr.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut last_err = None;
         for i in 0..self.endpoints.len() {
-            let (host, port) = &self.endpoints[(start + i) % self.endpoints.len()];
-            match self.http_once(host, *port, method, path, body) {
+            let (host, port, prefix) = &self.endpoints[(start + i) % self.endpoints.len()];
+            match self.http_once(host, *port, method, &format!("{prefix}{path}"), body) {
                 Ok(resp) if resp.0 < 500 || i == self.endpoints.len() - 1 => return Ok(resp),
                 Ok(resp) => {
                     last_err = Some(Error::Msg(format!("encoder {host}:{port} -> {}", resp.0)))

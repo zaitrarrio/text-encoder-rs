@@ -1,5 +1,13 @@
 //! Text-encoder service binary.
 //!
+//! Path-based model routing (text-encoding.media.gia.sh):
+//!   POST /{alias}/v1/encode|prefetch|checkin, GET /{alias}/health
+//!   alias = encoder id without version ("umt5-xxl" -> "umt5-xxl@v1").
+//!   GET  /v1/encoders  -> registered encoders with dim/max_tokens/path
+//!   POST /v1/checkin   {client, encoder_id?, version?} -> opt-in
+//!                      handshake; success means "use this endpoint by
+//!                      default" for that client.
+//!
 //!   POST /v1/encode    {prompt, encoder_id?, tenant?}
 //!                      -> binary embedding blob; headers X-Cache
 //!                         (hit|miss|coalesced), X-Tokens, X-Dim,
@@ -134,6 +142,7 @@ struct App {
     backend: String,
     auth_token: Option<String>,
     default_encoder: String,
+    checkins: std::sync::atomic::AtomicU64,
 }
 
 fn main() {
@@ -168,6 +177,7 @@ fn run() -> Result<()> {
         backend: backend.clone(),
         auth_token: std::env::var("AUTH_TOKEN").ok().filter(|t| !t.is_empty()),
         default_encoder,
+        checkins: std::sync::atomic::AtomicU64::new(0),
     });
     let port: u16 = env_or("PORT", "8790").parse().unwrap_or(8790);
     let listener = TcpListener::bind(("0.0.0.0", port))?;
@@ -229,8 +239,15 @@ fn handle(app: &App, stream: TcpStream) -> Result<()> {
             .unwrap_or(false),
     };
 
-    match (method.as_str(), path.as_str()) {
-        ("GET", "/health") => {
+    // Path-based model routing: /{alias}/v1/... selects the encoder by
+    // path (alias = id without "@version"); bare /v1/... uses the body
+    // encoder_id or the server default. Query strings are ignored.
+    let clean_path = path.split('?').next().unwrap_or("").to_string();
+    let (path_encoder, route) = resolve_route(app, &clean_path);
+    let route = route.as_str();
+
+    match (method.as_str(), route) {
+        ("GET", "/health") | ("GET", "/") => {
             let encoders = app
                 .service
                 .encoder_ids()
@@ -248,7 +265,87 @@ fn handle(app: &App, stream: TcpStream) -> Result<()> {
                 ),
             )
         }
-        ("GET", "/metrics") => send_json(&mut writer, 200, &app.service.metrics().to_json()),
+        ("GET", "/metrics") => {
+            let mut body = app.service.metrics().to_json();
+            body.insert_str(
+                body.len() - 1,
+                &format!(
+                    ",\"checkins\":{}",
+                    app.checkins.load(std::sync::atomic::Ordering::Relaxed)
+                ),
+            );
+            send_json(&mut writer, 200, &body)
+        }
+        ("GET", "/v1/encoders") => {
+            let items = app
+                .service
+                .encoder_info()
+                .iter()
+                .map(|(id, dim, max)| {
+                    let alias = id.split('@').next().unwrap_or(id);
+                    format!(
+                        "{{\"encoder_id\":\"{}\",\"path\":\"/{}\",\"dim\":{},\"max_tokens\":{}}}",
+                        json::escape(id),
+                        json::escape(alias),
+                        dim,
+                        max
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(",");
+            send_json(&mut writer, 200, &format!("{{\"encoders\":[{}]}}", items))
+        }
+        ("POST", "/v1/checkin") => {
+            if !authorized {
+                return send_json(&mut writer, 401, "{\"error\":\"unauthorized\"}");
+            }
+            let req = json::parse_object(&String::from_utf8_lossy(&body)).unwrap_or_default();
+            let encoder_id = path_encoder
+                .clone()
+                .unwrap_or_else(|| match req.get("encoder_id") {
+                    Some(Value::Str(s)) => s.clone(),
+                    _ => app.default_encoder.clone(),
+                });
+            let client = match req.get("client") {
+                Some(Value::Str(s)) => s.clone(),
+                _ => "unknown".to_string(),
+            };
+            match app
+                .service
+                .encoder_info()
+                .into_iter()
+                .find(|(id, _, _)| *id == encoder_id)
+            {
+                Some((id, dim, max)) => {
+                    app.checkins
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let alias = id.split('@').next().unwrap_or(&id).to_string();
+                    send_json(
+                        &mut writer,
+                        200,
+                        &format!(
+                            "{{\"status\":\"ok\",\"client\":\"{}\",\"encoder_id\":\"{}\",\
+                             \"path\":\"/{}\",\"dim\":{},\"max_tokens\":{},\
+                             \"backend\":\"{}\",\"use_by_default\":true}}",
+                            json::escape(&client),
+                            json::escape(&id),
+                            json::escape(&alias),
+                            dim,
+                            max,
+                            json::escape(&app.backend)
+                        ),
+                    )
+                }
+                None => send_json(
+                    &mut writer,
+                    404,
+                    &format!(
+                        "{{\"error\":\"unknown encoder {}\",\"use_by_default\":false}}",
+                        json::escape(&encoder_id)
+                    ),
+                ),
+            }
+        }
         ("POST", "/v1/encode") | ("POST", "/v1/prefetch") => {
             if !authorized {
                 return send_json(&mut writer, 401, "{\"error\":\"unauthorized\"}");
@@ -267,15 +364,28 @@ fn handle(app: &App, stream: TcpStream) -> Result<()> {
                 Some(Value::Str(s)) => s.clone(),
                 _ => return send_json(&mut writer, 400, "{\"error\":\"missing prompt\"}"),
             };
-            let encoder_id = match req.get("encoder_id") {
-                Some(Value::Str(s)) => s.clone(),
-                _ => app.default_encoder.clone(),
+            let body_encoder = match req.get("encoder_id") {
+                Some(Value::Str(s)) => Some(s.clone()),
+                _ => None,
             };
+            if let (Some(p), Some(b)) = (&path_encoder, &body_encoder) {
+                if p != b {
+                    return send_json(
+                        &mut writer,
+                        400,
+                        "{\"error\":\"path encoder and body encoder_id disagree\"}",
+                    );
+                }
+            }
+            let encoder_id = path_encoder
+                .clone()
+                .or(body_encoder)
+                .unwrap_or_else(|| app.default_encoder.clone());
             let tenant = match req.get("tenant") {
                 Some(Value::Str(s)) => s.clone(),
                 _ => "default".to_string(),
             };
-            if path == "/v1/prefetch" {
+            if route == "/v1/prefetch" {
                 return match app.service.prefetch(&prompt, &encoder_id, &tenant) {
                     Ok((key, status)) => send_json(
                         &mut writer,
@@ -313,6 +423,26 @@ fn handle(app: &App, stream: TcpStream) -> Result<()> {
         }
         _ => send_json(&mut writer, 404, "{\"error\":\"not found\"}"),
     }
+}
+
+/// Split "/umt5-xxl/v1/encode" into (Some("umt5-xxl@v1"), "/v1/encode")
+/// when the first segment is a registered encoder alias; otherwise the
+/// path is returned unchanged with no path encoder.
+fn resolve_route(app: &App, path: &str) -> (Option<String>, String) {
+    let trimmed = path.trim_start_matches('/');
+    if let Some((alias, rest)) = trimmed.split_once('/') {
+        for id in app.service.encoder_ids() {
+            if id.split('@').next() == Some(alias) || id == alias {
+                return (Some(id), format!("/{rest}"));
+            }
+        }
+        // Unknown alias under a known route shape: still strip it so the
+        // handler can 404 on the encoder, not the route. Only for /v1/*.
+        if rest.starts_with("v1/") || rest == "health" {
+            return (Some(alias.to_string()), format!("/{rest}"));
+        }
+    }
+    (None, path.to_string())
 }
 
 fn send_error(writer: &mut TcpStream, e: &Error) -> Result<()> {

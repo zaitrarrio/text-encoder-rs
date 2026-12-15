@@ -101,9 +101,19 @@ impl DeviceKind {
     }
 }
 
-/// UMT5 architecture parameters.
+/// Encoder family. UMT5 (Wan) has a relative-position bias table in
+/// every layer; plain T5 v1.1 (LTX) has it only in layer 0 and reuses
+/// that bias in all layers (HF T5 semantics). Both use gated GELU FFN.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EncoderKind {
+    Umt5,
+    T5,
+}
+
+/// UMT5/T5 architecture parameters.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Umt5Config {
+    pub kind: EncoderKind,
     pub vocab: usize,
     pub d_model: usize,
     pub d_kv: usize,
@@ -119,6 +129,7 @@ impl Umt5Config {
     /// `google/umt5-xxl`, the encoder of every Wan 2.1 / 2.2 checkpoint.
     pub fn xxl() -> Self {
         Self {
+            kind: EncoderKind::Umt5,
             vocab: 256_384,
             d_model: 4096,
             d_kv: 64,
@@ -131,10 +142,24 @@ impl Umt5Config {
         }
     }
 
-    /// Parse an HF `config.json`; missing fields fall back to XXL values.
+    /// `google/t5-v1_1-xxl`, the encoder of LTX-Video.
+    pub fn t5_xxl() -> Self {
+        Self {
+            kind: EncoderKind::T5,
+            vocab: 32_128,
+            ..Self::xxl()
+        }
+    }
+
+    /// Parse an HF `config.json`; missing fields fall back to the family
+    /// XXL values. `model_type: "t5"` selects plain T5, else UMT5.
     pub fn from_hf_json(json: &str) -> Result<Self> {
         let v: serde_json::Value = serde_json::from_str(json).map_err(msg("parse config.json"))?;
-        let d = Self::xxl();
+        let d = if v.get("model_type").and_then(|x| x.as_str()) == Some("t5") {
+            Self::t5_xxl()
+        } else {
+            Self::xxl()
+        };
         let u = |key: &str, default: usize| -> usize {
             v.get(key)
                 .and_then(|x| x.as_u64())
@@ -142,6 +167,7 @@ impl Umt5Config {
                 .unwrap_or(default)
         };
         Ok(Self {
+            kind: d.kind,
             vocab: u("vocab_size", d.vocab),
             d_model: u("d_model", d.d_model),
             d_kv: u("d_kv", d.d_kv),
@@ -199,7 +225,7 @@ struct Layer {
     k: Linear,
     v: Linear,
     o: Linear,
-    rel_bias: Tensor, // [buckets, heads]
+    rel_bias: Option<Tensor>, // [buckets, heads]; T5: layer 0 only
     ln1: Tensor,
     wi_0: Linear,
     wi_1: Linear,
@@ -240,10 +266,14 @@ impl Model {
                 k: lin(inner, d, &p("layer.0.SelfAttention.k.weight"))?,
                 v: lin(inner, d, &p("layer.0.SelfAttention.v.weight"))?,
                 o: lin(d, inner, &p("layer.0.SelfAttention.o.weight"))?,
-                rel_bias: get(
-                    (cfg.buckets, cfg.heads),
-                    &p("layer.0.SelfAttention.relative_attention_bias.weight"),
-                )?,
+                rel_bias: if cfg.kind == EncoderKind::Umt5 || l == 0 {
+                    Some(get(
+                        (cfg.buckets, cfg.heads),
+                        &p("layer.0.SelfAttention.relative_attention_bias.weight"),
+                    )?)
+                } else {
+                    None
+                },
                 ln1: get1(d, &p("layer.1.layer_norm.weight"))?,
                 wi_0: lin(cfg.d_ff, d, &p("layer.1.DenseReluDense.wi_0.weight"))?,
                 wi_1: lin(cfg.d_ff, d, &p("layer.1.DenseReluDense.wi_1.weight"))?,
@@ -333,9 +363,14 @@ impl Model {
             let k = split(layer.k.forward(&x).map_err(fwd)?)?;
             let v = split(layer.v.forward(&x).map_err(fwd)?)?;
 
-            // Per-layer relative bias: [buckets, heads] -> [1, heads, L, L].
-            let bias = layer
+            // Relative bias: [buckets, heads] -> [1, heads, L, L].
+            // UMT5: per layer. T5: layer 0's table reused everywhere.
+            let rel_bias = layer
                 .rel_bias
+                .as_ref()
+                .or_else(|| self.layers[0].rel_bias.as_ref())
+                .expect("layer 0 always has a relative bias table");
+            let bias = rel_bias
                 .index_select(&bucket_idx, 0)
                 .and_then(|t| t.reshape((l, l, c.heads)))
                 .and_then(|t| t.permute((2, 0, 1)))
@@ -559,8 +594,102 @@ mod tests {
         assert_eq!(clean_prompt("  a &amp;  b\n&lt;fox&gt; "), "a & b <fox>");
     }
 
+    #[test]
+    fn t5_config_and_missing_layer_bias() {
+        let cfg = Umt5Config::from_hf_json(r#"{"model_type":"t5"}"#).unwrap();
+        assert_eq!(cfg.kind, EncoderKind::T5);
+        assert_eq!(cfg.vocab, 32_128);
+        // Tiny T5: layer 1 has no relative_attention_bias tensor; load
+        // and forward must still work, reusing layer 0's table.
+        let mut cfg = tiny_cfg();
+        cfg.kind = EncoderKind::T5;
+        let dev = Device::Cpu;
+        let (d, inner) = (cfg.d_model, cfg.inner());
+        let mut ts: HashMap<String, Tensor> = HashMap::new();
+        fn put(
+            ts: &mut HashMap<String, Tensor>,
+            dev: &Device,
+            name: String,
+            shape: (usize, usize),
+        ) {
+            ts.insert(name, Tensor::randn(0f32, 0.05, shape, dev).unwrap());
+        }
+        put(&mut ts, &dev, "shared.weight".into(), (cfg.vocab, d));
+        for l in 0..cfg.layers {
+            let p = |s: &str| format!("encoder.block.{l}.{s}");
+            ts.insert(
+                p("layer.0.layer_norm.weight"),
+                Tensor::ones(d, DType::F32, &dev).unwrap(),
+            );
+            ts.insert(
+                p("layer.1.layer_norm.weight"),
+                Tensor::ones(d, DType::F32, &dev).unwrap(),
+            );
+            put(
+                &mut ts,
+                &dev,
+                p("layer.0.SelfAttention.q.weight"),
+                (inner, d),
+            );
+            put(
+                &mut ts,
+                &dev,
+                p("layer.0.SelfAttention.k.weight"),
+                (inner, d),
+            );
+            put(
+                &mut ts,
+                &dev,
+                p("layer.0.SelfAttention.v.weight"),
+                (inner, d),
+            );
+            put(
+                &mut ts,
+                &dev,
+                p("layer.0.SelfAttention.o.weight"),
+                (d, inner),
+            );
+            if l == 0 {
+                put(
+                    &mut ts,
+                    &dev,
+                    p("layer.0.SelfAttention.relative_attention_bias.weight"),
+                    (cfg.buckets, cfg.heads),
+                );
+            }
+            put(
+                &mut ts,
+                &dev,
+                p("layer.1.DenseReluDense.wi_0.weight"),
+                (cfg.d_ff, d),
+            );
+            put(
+                &mut ts,
+                &dev,
+                p("layer.1.DenseReluDense.wi_1.weight"),
+                (cfg.d_ff, d),
+            );
+            put(
+                &mut ts,
+                &dev,
+                p("layer.1.DenseReluDense.wo.weight"),
+                (d, cfg.d_ff),
+            );
+        }
+        ts.insert(
+            "encoder.final_layer_norm.weight".into(),
+            Tensor::ones(d, DType::F32, &dev).unwrap(),
+        );
+        let vb = VarBuilder::from_tensors(ts, DType::F32, &dev);
+        let enc = CandleEncoder::from_parts("t5-tiny@v1", cfg, &vb, dev, None).unwrap();
+        let out = enc.encode_batch(&[vec![3, 4, 1], vec![5, 1]]).unwrap();
+        assert_eq!(out[0].tokens, 3);
+        assert_eq!(out[1].dim, d);
+    }
+
     fn tiny_cfg() -> Umt5Config {
         Umt5Config {
+            kind: EncoderKind::Umt5,
             vocab: 128,
             d_model: 64,
             d_kv: 16,

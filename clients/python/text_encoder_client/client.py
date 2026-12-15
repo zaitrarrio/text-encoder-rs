@@ -33,6 +33,10 @@ try:
 except ImportError:  # pragma: no cover - exercised only without numpy
     _np = None
 
+#: Canonical shared endpoint. Path selects the encoder model:
+#: /umt5-xxl (Wan/FastWan/Strobe), /t5-xxl (LTX), /qwen3-vl-32b (H3).
+DEFAULT_ENDPOINT = "https://text-encoding.media.gia.sh"
+
 MAGIC = b"EMB1"
 VERSION = 1
 HEADER = struct.Struct(">4sBBII")
@@ -248,12 +252,17 @@ class EmbeddingClient:
         self.endpoints = []
         for url in urls:
             parsed = urlparse(url)
-            if parsed.scheme != "http" or not parsed.hostname:
-                raise EncoderError(f"encoder_url must be http://host:port, got {url!r}")
-            self.endpoints.append((parsed.hostname, parsed.port or 8790))
+            if parsed.scheme not in ("http", "https") or not parsed.hostname:
+                raise EncoderError(f"encoder_url must be http(s)://host[:port][/path], got {url!r}")
+            default_port = 443 if parsed.scheme == "https" else 8790
+            # Path prefix selects the encoder model, e.g.
+            # https://text-encoding.media.gia.sh/umt5-xxl
+            self.endpoints.append((parsed.scheme, parsed.hostname,
+                                   parsed.port or default_port,
+                                   parsed.path.rstrip("/")))
         if not self.endpoints:
             raise EncoderError("at least one encoder_url is required")
-        self.host, self.port = self.endpoints[0]
+        _, self.host, self.port, _ = self.endpoints[0]
         self._endpoint_rr = 0
         self.auth_token = auth_token
         self.encoder_id = encoder_id
@@ -299,10 +308,12 @@ class EmbeddingClient:
             self._endpoint_rr += 1
         last_error = None
         for i in range(len(self.endpoints)):
-            host, port = self.endpoints[(start + i) % len(self.endpoints)]
-            conn = http.client.HTTPConnection(host, port, timeout=self.timeout)
+            scheme, host, port, prefix = self.endpoints[(start + i) % len(self.endpoints)]
+            conn_cls = (http.client.HTTPSConnection if scheme == "https"
+                        else http.client.HTTPConnection)
+            conn = conn_cls(host, port, timeout=self.timeout)
             try:
-                conn.request(method, path, body=payload, headers=headers)
+                conn.request(method, prefix + path, body=payload, headers=headers)
                 resp = conn.getresponse()
                 data = resp.read()
                 result = (resp.status,
@@ -317,6 +328,26 @@ class EmbeddingClient:
             finally:
                 conn.close()
         raise last_error  # pragma: no cover
+
+    def check_in(self, client: str, encoder_id: Optional[str] = None) -> dict:
+        """Opt-in handshake: verify the endpoint serves this client's
+        encoder. On success the endpoint is the default encoding source
+        (``use_by_default: true``); on failure raise, and the caller
+        falls back to local/precomputed embeddings."""
+        status, _, data = self._http("POST", "/v1/checkin", {
+            "client": client,
+            "encoder_id": encoder_id or self.encoder_id,
+        })
+        if status != 200:
+            raise EncoderError(
+                f"check-in failed {status}: {data.decode(errors='replace')}")
+        return json.loads(data)
+
+    def encoders(self) -> list:
+        status, _, data = self._http("GET", "/v1/encoders")
+        if status != 200:
+            raise EncoderError(f"encoders failed: {status}")
+        return json.loads(data)["encoders"]
 
     def health(self) -> dict:
         status, _, data = self._http("GET", "/health")
@@ -418,6 +449,9 @@ class AsyncEmbeddingClient:
 
     async def prefetch(self, prompt: str, **kwargs) -> dict:
         return await asyncio.to_thread(self._client.prefetch, prompt, **kwargs)
+
+    async def check_in(self, client: str, **kwargs) -> dict:
+        return await asyncio.to_thread(self._client.check_in, client, **kwargs)
 
     async def health(self) -> dict:
         return await asyncio.to_thread(self._client.health)

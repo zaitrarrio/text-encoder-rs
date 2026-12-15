@@ -2,6 +2,7 @@
 CPU, mock). No GPU/TPU or third-party packages required locally."""
 
 from .client import (
+    DEFAULT_ENDPOINT,
     AsyncEmbeddingClient,
     Embedding,
     EmbeddingClient,
@@ -12,6 +13,7 @@ from .client import (
 )
 
 __all__ = [
+    "DEFAULT_ENDPOINT",
     "AsyncEmbeddingClient",
     "Embedding",
     "EmbeddingClient",

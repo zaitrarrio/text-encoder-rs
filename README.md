@@ -108,7 +108,9 @@ caveats: [crates/encoder-tpu/README.md](crates/encoder-tpu/README.md).
 
 Optional bearer auth via `AUTH_TOKEN`. Full env table in
 [docs/DEPLOY.md](docs/DEPLOY.md); architecture notes in
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Shared endpoint
+(text-encoding.media.gia.sh, path per model, opt-in check-in):
+[docs/ENDPOINT.md](docs/ENDPOINT.md).
 
 ## Clients (DiT workers)
 
