@@ -8,11 +8,13 @@
 # CUDA_COMPUTE_CAP must match the target GPU family because the build machine
 # usually has no GPU for candle/cudarc to probe:
 #   80 = A100   86 = RTX 3090 / A10   89 = RTX 4090 / L4   90 = H100
-#   120 = RTX PRO 6000 / RTX 50 (Blackwell; needs CUDA_VERSION >= 12.8)
-# Override: docker build --build-arg CUDA_COMPUTE_CAP=120 --build-arg CUDA_VERSION=12.9.1 ...
+#   120 = RTX PRO 6000 / RTX 50 (Blackwell)
+# CUDA matches the fastvideo models: 13.4 on ubuntu24.04 (their pods pin
+# CUDA 13.4 / cuBLAS 13.8; a 13.0 image aborted cudarc on cuBLAS symbols).
+# Override: docker build --build-arg CUDA_COMPUTE_CAP=120 --build-arg CUDA_VERSION=13.4.3 ...
 # Published per-cap by .github/workflows/publish-images.yml (manual dispatch).
-ARG CUDA_VERSION=12.4.1
-FROM nvidia/cuda:${CUDA_VERSION}-devel-ubuntu22.04 AS builder
+ARG CUDA_VERSION=13.4.3
+FROM nvidia/cuda:${CUDA_VERSION}-devel-ubuntu24.04 AS builder
 ARG CUDA_COMPUTE_CAP=89
 ENV CUDA_HOME=/usr/local/cuda \
     CUDA_COMPUTE_CAP=${CUDA_COMPUTE_CAP} \
@@ -32,7 +34,7 @@ RUN --mount=type=cache,target=/root/.cargo/registry \
  && cp target/release/text-encoder-server /usr/local/bin/text-encoder-server
 
 ARG CUDA_VERSION
-FROM nvidia/cuda:${CUDA_VERSION}-runtime-ubuntu22.04 AS runtime
+FROM nvidia/cuda:${CUDA_VERSION}-runtime-ubuntu24.04 AS runtime
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl tar libssl3 \
  && rm -rf /var/lib/apt/lists/* \

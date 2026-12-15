@@ -1,7 +1,7 @@
 # Builds and pushes per-compute-capability CUDA images to GHCR on manual
 # dispatch: ghcr.io/zaitrarrio/text-encoder-rs:cuda-sm<cap> (+ -<sha>).
 # Caps: 80=A100, 86=RTX 3090/A10, 89=L4/RTX 4090, 90=H100,
-# 120=RTX PRO 6000 (Blackwell, CUDA 12.9.1 leg; others CUDA 12.4.1).
+# 120=RTX PRO 6000 (Blackwell). All legs CUDA 13.4.3, matching fastvideo.
 # Default dispatch: sm89 (umt5/t5 on L4) + sm120 (gemma/qwen).
 name: Publish images
 
@@ -26,15 +26,15 @@ jobs:
       matrix:
         include:
           - cap: "80"
-            cuda_version: "12.4.1"
+            cuda_version: "13.4.3"
           - cap: "86"
-            cuda_version: "12.4.1"
+            cuda_version: "13.4.3"
           - cap: "89"
-            cuda_version: "12.4.1"
+            cuda_version: "13.4.3"
           - cap: "90"
-            cuda_version: "12.4.1"
+            cuda_version: "13.4.3"
           - cap: "120"
-            cuda_version: "12.9.1"
+            cuda_version: "13.4.3"
     steps:
       - name: Skip caps not requested
         id: gate
