@@ -1,0 +1,89 @@
+# Encoder replicas on GKE Autopilot, NVIDIA L4, GKE Sandbox (gVisor)
+# so Pod snapshots can checkpoint CPU+GPU memory after UMT5 is resident.
+# See README.md in this directory for the snapshot workflow.
+#
+# Before applying: replace IMAGE, create the auth secret, and set
+# MODEL_URL (or bake weights into the image / mount them at /models).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: text-encoder
+  labels: { app: text-encoder }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: text-encoder
+  labels: { app: text-encoder }
+spec:
+  # Start at 1: warm this replica, take the Pod snapshot, confirm it is
+  # Ready, THEN let KEDA scale. Replicas created before the snapshot
+  # exists cold-start (image pull + 11 GB weight load) instead of
+  # restoring.
+  replicas: 1
+  selector:
+    matchLabels: { app: text-encoder }
+  template:
+    metadata:
+      labels: { app: text-encoder }
+    spec:
+      serviceAccountName: text-encoder
+      # Required for Pod snapshots. On Autopilot, L4 is one of the GPUs
+      # supported under GKE Sandbox.
+      runtimeClassName: gvisor
+      nodeSelector:
+        cloud.google.com/gke-accelerator: nvidia-l4
+        cloud.google.com/gke-accelerator-count: "1"
+      containers:
+        - name: encoder
+          # Build/publish Dockerfile.cuda first; placeholder until then.
+          image: ghcr.io/zaitrarrio/text-encoder-rs:cuda
+          ports:
+            - containerPort: 8790
+          env:
+            - { name: BACKEND, value: "candle" }
+            - { name: DEVICE, value: "cuda" }
+            - { name: MODEL_DIR, value: "/models/umt5-xxl" }
+            - { name: CACHE, value: "redis" }
+            # Point at Memorystore on the cluster VPC, or run Redis
+            # in-cluster under this service name. Plaintext RESP:
+            # keep it on a private network.
+            - { name: REDIS_HOST, value: "redis" }
+            - name: AUTH_TOKEN
+              valueFrom:
+                secretKeyRef: { name: text-encoder, key: auth-token }
+            # - { name: MODEL_URL, value: "https://.../umt5-xxl.tar.gz" }
+          resources:
+            limits:
+              nvidia.com/gpu: 1
+            requests:
+              cpu: "4"
+              memory: "16Gi"
+              # Weights land in emptyDir on first start; the snapshot
+              # also captures rootfs/emptyDir, so restored replicas
+              # skip the download. Size for weights + snapshot restore.
+              ephemeral-storage: "32Gi"
+          readinessProbe:
+            httpGet: { path: /health, port: 8790 }
+            periodSeconds: 5
+            # Cold start = weight load + CUDA init, minutes. Restored
+            # replicas answer in seconds; the generous threshold only
+            # matters for the first (snapshot-source) pod.
+            failureThreshold: 60
+          livenessProbe:
+            httpGet: { path: /health, port: 8790 }
+            periodSeconds: 30
+          volumeMounts:
+            - { name: models, mountPath: /models }
+      volumes:
+        - name: models
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: text-encoder
+spec:
+  selector: { app: text-encoder }
+  ports:
+    - { port: 8790, targetPort: 8790 }

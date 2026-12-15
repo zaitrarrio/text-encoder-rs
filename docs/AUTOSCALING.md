@@ -55,6 +55,18 @@ avoid weight-load cold starts (~5 s instance start + 11 GB load),
 instance ≈ $1.05/hr without zonal redundancy; always-on loses to a
 g2 VM, bursty wins. Deploy script + notes: `deploy/cloud-run/`.
 
+### GKE Autopilot + Pod snapshots — deploy/gke/
+
+The scale-to-zero target Cloud Run can't be: no snapshots there, so
+cold instances reload 11 GB of weights. On GKE, snapshot one warm
+L4 replica (CPU+GPU memory checkpointed to Cloud Storage under
+gVisor), and KEDA-created replicas restore in seconds instead of
+cold-starting. Idle base ≈ $0 (cluster fee covered by the free-tier
+credit for one zonal Autopilot cluster; GPU nodes exist only while
+replicas run). Workflow order matters: warm 1 replica → manual
+snapshot trigger → confirm Ready → then scale. Re-snapshot after
+image/weights/pod-spec changes. Full runbook: `deploy/gke/README.md`.
+
 ### Kubernetes (GPU nodes) — manifests in deploy/k8s/
 
 `deployment.yaml` (1 GPU/replica, weights from a PVC or init-container

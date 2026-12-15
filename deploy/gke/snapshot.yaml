@@ -1,0 +1,45 @@
+# GKE Pod snapshot storage + policy for the encoder.
+# Substitute SNAPSHOT_BUCKET (setup.sh does this with envsubst), then:
+#   kubectl apply -f snapshot.yaml
+# The bucket must be in the cluster's region, with hierarchical
+# namespace + uniform bucket-level access and soft delete disabled
+# (setup.sh creates it that way). The text-encoder ServiceAccount
+# needs bucketViewer + objectUser on it (setup.sh grants both).
+apiVersion: podsnapshot.gke.io/v1
+kind: PodSnapshotStorageConfig
+metadata:
+  name: text-encoder-snapshots
+spec:
+  snapshotStorageConfig:
+    gcs:
+      bucket: "${SNAPSHOT_BUCKET}"
+      path: "text-encoder"
+      tokenSource: podKSA
+---
+apiVersion: podsnapshot.gke.io/v1
+kind: PodSnapshotPolicy
+metadata:
+  name: text-encoder
+spec:
+  storageConfigName: text-encoder-snapshots
+  selector:
+    matchLabels:
+      app: text-encoder
+  triggerConfig:
+    # The encoder does not signal readiness itself, so snapshots are
+    # triggered on demand once a replica is warm and idle:
+    #   kubectl apply -f - <<EOF
+    #   apiVersion: podsnapshot.gke.io/v1
+    #   kind: PodSnapshotManualTrigger
+    #   metadata: { name: text-encoder-warm, namespace: default }
+    #   spec: { targetPod: <warm-pod-name> }
+    #   EOF
+    type: manual
+    postCheckpoint: resume
+  retentionConfig:
+    # Age out snapshots nobody restored from in a week; a fresh one is
+    # one manual trigger away. Re-snapshot after every image, weights,
+    # or pod-spec change: whole-pod matching hashes the pod spec, so a
+    # changed spec simply won't match the old snapshot (cold start,
+    # not an error).
+    lastAccessTimeout: 7d
