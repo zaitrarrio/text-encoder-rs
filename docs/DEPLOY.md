@@ -46,14 +46,21 @@ the PJRT toolchain and compiles in its Dockerfile.
 
 `Dockerfile.cuda` is multi-layer, slowest-changing first, like fastvideo:
 
-- **`base-cuda`** — CUDA 13.4 runtime + system deps + non-root user.
-  Published as `:base-cuda`; the publish workflow builds/pushes it first
-  and reuses it via registry cache, so encoder-only changes never
-  rebuild the CUDA base.
-- **`builder`** — CUDA devel + Rust. Dependencies build in their own
-  layer (manifests + stub sources) so app edits don't rebuild crates.io
-  deps; then the real build, then AOT kernel cubins.
-- **`runtime`** — `FROM base-cuda` + binary + cubins + entrypoint only.
+- **`runtime`** — `FROM` fastvideo's published shared base-cuda layer
+  (`ghcr.io/zaitrarrio/fastvideo-rs-runtime:base-cuda-<hash>`, public;
+  Ubuntu 22.04 + ffmpeg/codec libs + CUDA 13.4 cuBLAS 13.8/NVRTC/cudart).
+  Identical layer digests to every fastvideo serve/runtime image: a node
+  that pulled one already has the ~1 GB CUDA libraries. Bump
+  `BASE_CUDA_IMAGE` in `Dockerfile.cuda` when fastvideo publishes a new
+  base hash. We add only curl/tar, the encoder user, binary, cubins,
+  entrypoint. No base layer is built or pushed by this repo.
+- **`builder`** — Ubuntu 22.04 (glibc matches the runtime base) + NVIDIA
+  apt CUDA 13.4 nvcc/NVRTC at fastvideo's exact pins + Rust, with
+  **sccache + mold** at fastvideo's pins (`RUSTC_WRAPPER=sccache`,
+  `-fuse-ld=mold`, sccache dir on a cache mount; builder-only, local dev
+  builds untouched). Dependencies build in their own layer (manifests +
+  stub sources) so app edits don't rebuild crates.io deps; then the real
+  build, then AOT kernel cubins compiled **in parallel** across SMs.
 
 One `:cuda` image runs on every GPU: kernels
 (`crates/encoder-cuda/kernels/kernels.cu`) are AOT-compiled at image

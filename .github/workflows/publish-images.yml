@@ -1,10 +1,11 @@
 # Builds and pushes the CUDA image to GHCR on manual dispatch:
-#   ghcr.io/zaitrarrio/text-encoder-rs:base-cuda  (shared base layer)
-#   ghcr.io/zaitrarrio/text-encoder-rs:cuda       (+ :cuda-<sha>)
+#   ghcr.io/zaitrarrio/text-encoder-rs:cuda (+ :cuda-<sha>)
 # One image for every GPU: AOT cubins for sm_80/86/89/90/120 ship inside
-# it, NVRTC covers unknown SMs. CUDA 13.4.3, matching fastvideo.
-# The base layer is built/pushed first and reused via registry cache,
-# so encoder-only changes don't rebuild the CUDA base.
+# it, NVRTC covers unknown SMs. Runtime sits on fastvideo's published
+# shared base-cuda layer (fastvideo-rs-runtime:base-cuda-<hash>, public),
+# so no base layer is built or pushed here. First-dispatch check: the
+# base package is public (anonymous pull verified), so packages:read on
+# this repo's token is belt-and-braces, not a requirement.
 name: Publish images
 
 on:
@@ -12,7 +13,7 @@ on:
 
 permissions:
   contents: read
-  packages: write
+  packages: write  # push :cuda; also covers pulling the fastvideo base
 
 jobs:
   cuda:
@@ -26,16 +27,6 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build and push base-cuda layer
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: Dockerfile.cuda
-          target: base-cuda
-          push: true
-          tags: ghcr.io/zaitrarrio/text-encoder-rs:base-cuda
-          cache-from: type=registry,ref=ghcr.io/zaitrarrio/text-encoder-rs:base-cuda
-          cache-to: type=gha,mode=max,scope=base-cuda
       - name: Build and push cuda image
         uses: docker/build-push-action@v6
         with:
@@ -46,7 +37,5 @@ jobs:
           tags: |
             ghcr.io/zaitrarrio/text-encoder-rs:cuda
             ghcr.io/zaitrarrio/text-encoder-rs:cuda-${{ github.sha }}
-          cache-from: |
-            type=registry,ref=ghcr.io/zaitrarrio/text-encoder-rs:base-cuda
-            type=gha,scope=cuda
+          cache-from: type=gha,scope=cuda
           cache-to: type=gha,mode=max,scope=cuda

@@ -73,8 +73,9 @@ so Redis sharing works across every consumer of the same encoder.
    so `ghcr.io/zaitrarrio/text-encoder-rs:cuda` exists. One image for
    every GPU — AOT cubins for sm_80/86/89/90/120 inside, NVRTC fallback
    for unknown SMs. No CUDA image is published until then. CUDA
-   13.4.3 / ubuntu24.04 — the same CUDA as the fastvideo models, so
-   encoder and DiT pods share driver/cuBLAS expectations.
+   Runtime sits on fastvideo's published shared base-cuda layer
+   (Ubuntu 22.04, CUDA 13.4 cuBLAS 13.8), so encoder and DiT pods share
+   the exact CUDA library layers, driver and cuBLAS expectations.
 1. Deploy `/umt5-xxl` origin (Cloud Run L4 or GKE; see
    `deploy/cloud-run/`, `deploy/gke/`) with real weights; pass the
    parity gate.

@@ -5,41 +5,66 @@
 #   docker build -f Dockerfile.cuda -t ghcr.io/zaitrarrio/text-encoder-rs:cuda .
 #
 # Layers, slowest-changing first:
-#   base-cuda  CUDA 13.4 runtime + system deps + non-root user.
-#              Published as :base-cuda by the publish workflow and
-#              reused via cache, so encoder changes never rebuild it.
-#   builder    CUDA devel + Rust; dependency build cached separately
-#              from app source (manifests first, stub sources), then
-#              the real build + AOT cubins via scripts/build-cubins.sh.
-#   runtime    FROM base-cuda + binary + cubins + entrypoint only.
+#   runtime    FROM fastvideo's published shared base-cuda layer
+#              (ghcr.io/zaitrarrio/fastvideo-rs-runtime:base-cuda-<hash>,
+#              public): Ubuntu 22.04 + ffmpeg/codec libs + CUDA 13.4
+#              runtime libs (cuBLAS 13.8, NVRTC, cudart in
+#              /usr/local/cuda-13.4/lib64). Same layer digests as every
+#              fastvideo serve/runtime image, so a node that pulled one
+#              already has the ~1 GB of CUDA libraries for this image.
+#              The hash tag is fastvideo's content hash of their shared
+#              base (scripts/ci/base-images.sh); bump BASE_CUDA_IMAGE
+#              when they publish a new one. We add only curl/tar, the
+#              encoder user, binary, cubins, entrypoint.
+#   builder    Ubuntu 22.04 (glibc must match the runtime base) +
+#              NVIDIA apt CUDA 13.4 nvcc/NVRTC at fastvideo's exact pins
+#              + Rust + sccache/mold at fastvideo's pins; dependency
+#              build cached separately from app source, then the real
+#              build + parallel AOT cubins (scripts/build-cubins.sh).
 #
-# CUDA matches the fastvideo models: 13.4 on ubuntu24.04 (their pods pin
-# CUDA 13.4 / cuBLAS 13.8; a 13.0 image aborted cudarc on cuBLAS symbols).
+# CUDA matches the fastvideo models: 13.4 (cuBLAS 13.8; a 13.0 image
+# aborted cudarc on cuBLAS symbols).
 # CUDARC_CUDA_VERSION=13000 is required: cudarc 0.17.8's build script
 # panics on nvcc 13.4 ("Unsupported cuda toolkit version", table tops
 # out at 13.0); fastvideo pins the same value in every CUDA build.
-ARG CUDA_VERSION=13.4.3
-
-# ---- base-cuda: shared runtime base, changes rarely ----
-FROM nvidia/cuda:${CUDA_VERSION}-runtime-ubuntu24.04 AS base-cuda
-RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates curl tar libssl3 \
- && rm -rf /var/lib/apt/lists/* \
- && useradd --system --uid 10001 --create-home encoder \
- && mkdir -p /models /usr/local/share/text-encoder/kernels \
- && chown encoder:encoder /models
+ARG BASE_CUDA_IMAGE=ghcr.io/zaitrarrio/fastvideo-rs-runtime:base-cuda-457e01fbacc4e05c
 
 # ---- builder: toolchain + deps (cached) + app + AOT cubins ----
-FROM nvidia/cuda:${CUDA_VERSION}-devel-ubuntu24.04 AS builder
-ENV CUDA_HOME=/usr/local/cuda \
+FROM ubuntu:22.04 AS builder
+ARG DEBIAN_FRONTEND=noninteractive
+# sccache/mold: same versions + sha256 as fastvideo's build-base image.
+ARG SCCACHE_VERSION=0.18.0
+ARG SCCACHE_SHA256=45f1447fbe231e3037bde351ef70677dd212216c8d62ae7ca409fecc4d6acc89
+ARG MOLD_VERSION=3.0.0
+ARG MOLD_SHA256=6c90d4a474c7c0409dfb575be03a5345878ac14fdba18de8b40fa58c60121189
+ENV CUDA_HOME=/usr/local/cuda-13.4 \
     CUDARC_CUDA_VERSION=13000 \
-    PATH=/root/.cargo/bin:/usr/local/cuda/bin:${PATH}
+    RUSTC_WRAPPER=/usr/local/bin/sccache \
+    SCCACHE_DIR=/sccache \
+    RUSTFLAGS="-C link-arg=-fuse-ld=mold" \
+    PATH=/root/.cargo/bin:/usr/local/cuda-13.4/bin:${PATH}
+# CUDA 13.4 nvcc/NVRTC at fastvideo's exact apt pins (cuda-13.pins).
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      build-essential pkg-config libssl-dev ca-certificates curl git \
+      build-essential pkg-config libssl-dev ca-certificates curl git wget \
+ && wget -q https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2204/x86_64/cuda-keyring_1.1-1_all.deb \
+ && dpkg -i cuda-keyring_1.1-1_all.deb && rm cuda-keyring_1.1-1_all.deb \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends --allow-downgrades \
+      cuda-nvcc-13-4=13.4.92-1 cuda-nvrtc-13-4=13.4.92-1 \
+      cuda-nvrtc-dev-13-4=13.4.92-1 cuda-driver-dev-13-4 cuda-cudart-dev-13-4 \
  && rm -rf /var/lib/apt/lists/* \
  && curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
-      | sh -s -- -y --profile minimal --default-toolchain stable
+      | sh -s -- -y --profile minimal --default-toolchain stable \
+ && cd /tmp \
+ && curl -fsSL -o sccache.tgz "https://github.com/mozilla/sccache/releases/download/v${SCCACHE_VERSION}/sccache-v${SCCACHE_VERSION}-x86_64-unknown-linux-musl.tar.gz" \
+ && echo "${SCCACHE_SHA256}  sccache.tgz" | sha256sum -c - \
+ && tar -xzf sccache.tgz --strip-components=1 -C /usr/local/bin "sccache-v${SCCACHE_VERSION}-x86_64-unknown-linux-musl/sccache" \
+ && curl -fsSL -o mold.tgz "https://github.com/rui314/mold/releases/download/v${MOLD_VERSION}/mold-${MOLD_VERSION}-x86_64-linux.tar.gz" \
+ && echo "${MOLD_SHA256}  mold.tgz" | sha256sum -c - \
+ && tar -xzf mold.tgz --strip-components=1 -C /usr/local \
+ && rm -f sccache.tgz mold.tgz \
+ && sccache --version && mold --version && nvcc --version | tail -1
 WORKDIR /build
 # Dependencies first: manifests + stub sources, so this layer only
 # rebuilds when Cargo.toml/Cargo.lock change, not on encoder edits.
@@ -55,19 +80,27 @@ RUN for c in encoder-core encoder-client encoder-cuda encoder-tpu; do \
  && echo 'fn main() {}' > crates/encoder-server/src/main.rs
 RUN --mount=type=cache,target=/root/.cargo/registry \
     --mount=type=cache,target=/build/target \
+    --mount=type=cache,target=/sccache \
     cargo build --release -p encoder-server --features cuda || true
 # Real source; touch so cargo rebuilds workspace crates, deps stay cached.
 COPY crates ./crates
 COPY scripts/build-cubins.sh ./scripts/build-cubins.sh
 RUN --mount=type=cache,target=/root/.cargo/registry \
     --mount=type=cache,target=/build/target \
+    --mount=type=cache,target=/sccache \
     find crates -name '*.rs' -exec touch {} + \
  && cargo build --release -p encoder-server --features cuda \
  && cp target/release/text-encoder-server /usr/local/bin/text-encoder-server \
  && sh scripts/build-cubins.sh /usr/local/share/text-encoder/kernels
 
-# ---- runtime: base + binary + cubins ----
-FROM base-cuda AS runtime
+# ---- runtime: fastvideo shared base-cuda + binary + cubins ----
+FROM ${BASE_CUDA_IMAGE} AS runtime
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends curl tar \
+ && rm -rf /var/lib/apt/lists/* \
+ && useradd --system --uid 10001 --create-home encoder \
+ && mkdir -p /models /usr/local/share/text-encoder/kernels \
+ && chown encoder:encoder /models
 COPY --from=builder /usr/local/bin/text-encoder-server /usr/local/bin/text-encoder-server
 COPY --from=builder /usr/local/share/text-encoder/kernels /usr/local/share/text-encoder/kernels
 COPY deploy/entrypoint.sh /usr/local/bin/entrypoint.sh
