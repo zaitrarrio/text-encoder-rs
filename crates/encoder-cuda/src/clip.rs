@@ -109,8 +109,16 @@ impl ClipConfig {
                 )))
             }
         };
+        let vocab = u("vocab_size", d.vocab);
+        // Legacy OpenAI configs declare `eos_token_id: 2`; transformers then
+        // pools at the highest id (`argmax(input_ids)`), `<|endoftext|>` =
+        // the vocabulary's last id.
+        let eos = match u("eos_token_id", d.eos as usize) {
+            2 => vocab.saturating_sub(1),
+            e => e,
+        } as u32;
         Ok(Self {
-            vocab: u("vocab_size", d.vocab),
+            vocab,
             hidden: u("hidden_size", d.hidden),
             intermediate: u("intermediate_size", d.intermediate),
             layers: u("num_hidden_layers", d.layers),
@@ -122,7 +130,7 @@ impl ClipConfig {
                 .map(|x| x as f32)
                 .unwrap_or(d.eps),
             act,
-            eos: u("eos_token_id", d.eos as usize) as u32,
+            eos,
             output,
         })
     }
@@ -700,6 +708,16 @@ mod tests {
         )
         .unwrap();
         assert_eq!((c.hidden, c.layers, c.act), (1280, 32, Act::GeluErf));
+        assert_eq!(c.eos, 49_407);
+    }
+
+    #[test]
+    fn legacy_eos_2_means_the_last_id() {
+        let c = ClipConfig::from_hf_json(
+            r#"{"text_config":{"vocab_size":49408,"eos_token_id":2}}"#,
+            ClipOutput::Sd3,
+        )
+        .unwrap();
         assert_eq!(c.eos, 49_407);
     }
 }
