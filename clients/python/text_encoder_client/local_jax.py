@@ -141,7 +141,7 @@ class LocalJaxEncoder:
         weights_dir: str,
         tokenizer_path: Optional[str] = None,
         *,
-        encoder_id: str = "umt5-xxl@v1",
+        encoder_id: str = "umt5-xxl/wan@v1",
         device: Optional[str] = None,  # "tpu" | "gpu" | "cpu" | None=auto
         max_tokens: int = 512,
     ):
@@ -153,7 +153,7 @@ class LocalJaxEncoder:
 
     @classmethod
     def from_parts(cls, cfg: dict, tensors: dict, tokenize: Callable[[str], list],
-                   *, encoder_id: str = "umt5-xxl@v1",
+                   *, encoder_id: str = "umt5-xxl/wan@v1",
                    device: Optional[str] = None, max_tokens: int = 512):
         """Build from in-memory weights + a tokenize callable (tests/tools)."""
         obj = cls.__new__(cls)

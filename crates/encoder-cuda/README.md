@@ -23,7 +23,7 @@ naming the exclusion.
 
 ```rust
 let enc = encoder_cuda::open_umt5(
-    "umt5-xxl@v1", tokenizer_path, model_dir,
+    "umt5-xxl/wan@v1", tokenizer_path, model_dir,
     encoder_cuda::Umt5Config::xxl(),
     encoder_cuda::DeviceKind::parse("cuda")?,
     true, // dtype_bf16 (CUDA always bf16, CPU always f32)

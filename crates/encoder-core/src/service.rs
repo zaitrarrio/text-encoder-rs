@@ -26,7 +26,10 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+/// The shared-cache key. Legacy ids name the same embeddings as their
+/// current ids (`naming::canonical`), so both read the same entry.
 pub fn cache_key(encoder_id: &str, tenant: &str, prompt: &str) -> String {
+    let encoder_id = crate::naming::canonical(encoder_id);
     format!(
         "emb:{tenant}:{encoder_id}:{}",
         sha256_hex(prompt.as_bytes())
@@ -446,7 +449,7 @@ mod tests {
     ) -> (Arc<EncoderService>, Arc<MockEncoder>) {
         let mock = Arc::new(MockEncoder::umt5(Duration::from_millis(latency_ms)));
         let clip = Arc::new(MockEncoder::new(
-            "clip-l@v1",
+            "clip-vit-l-14/default@v1",
             768,
             77,
             Duration::from_millis(5),
@@ -466,13 +469,13 @@ mod tests {
     fn cache_hit_skips_encode() {
         let (service, mock) = make_service(30, 10);
         let first = service
-            .get_or_encode("a red fox in a meadow", "umt5-xxl@v1", "default")
+            .get_or_encode("a red fox in a meadow", "umt5-xxl/wan@v1", "default")
             .unwrap();
         assert_eq!(first.source, Source::Miss);
         assert_eq!(first.dim, 4096);
         std::thread::sleep(Duration::from_millis(50));
         let second = service
-            .get_or_encode("a red fox in a meadow", "umt5-xxl@v1", "default")
+            .get_or_encode("a red fox in a meadow", "umt5-xxl/wan@v1", "default")
             .unwrap();
         assert_eq!(second.source, Source::Hit);
         assert_eq!(second.blob, first.blob);
@@ -488,8 +491,12 @@ mod tests {
             let (s, b) = (service.clone(), barrier.clone());
             handles.push(std::thread::spawn(move || {
                 b.wait();
-                s.get_or_encode("same prompt from every worker", "umt5-xxl@v1", "default")
-                    .unwrap()
+                s.get_or_encode(
+                    "same prompt from every worker",
+                    "umt5-xxl/wan@v1",
+                    "default",
+                )
+                .unwrap()
             }));
         }
         let results: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
@@ -512,7 +519,7 @@ mod tests {
                 b.wait();
                 s.get_or_encode(
                     &format!("unique prompt number {i} with words"),
-                    "umt5-xxl@v1",
+                    "umt5-xxl/wan@v1",
                     "default",
                 )
                 .unwrap()
@@ -532,16 +539,16 @@ mod tests {
     fn encoders_and_tenants_namespaced() {
         let (service, mock) = make_service(10, 5);
         let wan = service
-            .get_or_encode("a castle on a hill", "umt5-xxl@v1", "default")
+            .get_or_encode("a castle on a hill", "umt5-xxl/wan@v1", "default")
             .unwrap();
         let clip = service
-            .get_or_encode("a castle on a hill", "clip-l@v1", "default")
+            .get_or_encode("a castle on a hill", "clip-vit-l-14/default@v1", "default")
             .unwrap();
         assert_eq!((wan.dim, clip.dim), (4096, 768));
         assert_ne!(wan.key, clip.key);
         std::thread::sleep(Duration::from_millis(30));
         let other_tenant = service
-            .get_or_encode("a castle on a hill", "umt5-xxl@v1", "bob")
+            .get_or_encode("a castle on a hill", "umt5-xxl/wan@v1", "bob")
             .unwrap();
         assert_eq!(
             other_tenant.source,
@@ -555,12 +562,12 @@ mod tests {
     fn prefetch_warms_cache() {
         let (service, _) = make_service(40, 5);
         let (_, status) = service
-            .prefetch("prefetched prompt words here", "umt5-xxl@v1", "default")
+            .prefetch("prefetched prompt words here", "umt5-xxl/wan@v1", "default")
             .unwrap();
         assert_eq!(status, "queued");
         std::thread::sleep(Duration::from_millis(300));
         let result = service
-            .get_or_encode("prefetched prompt words here", "umt5-xxl@v1", "default")
+            .get_or_encode("prefetched prompt words here", "umt5-xxl/wan@v1", "default")
             .unwrap();
         assert_eq!(result.source, Source::Hit);
     }

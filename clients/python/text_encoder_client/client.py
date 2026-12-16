@@ -47,9 +47,53 @@ class EncoderError(RuntimeError):
     pass
 
 
+# Ids before the {model}/{recipe}@vN convention (encoder_core::naming).
+LEGACY_IDS = {
+    "umt5-xxl@v1": "umt5-xxl/wan@v1",
+    "t5-xxl@v1": "t5-v1.1-xxl/default@v1",
+    "t5-11b@v1": "t5-11b/cosmos@v1",
+    "t5-base@v1": "t5-base/stable-audio@v1",
+    "gemma-4@v1": "gemma-4-12b/ltx2.5@v1",
+    "gemma-3-12b@v1": "gemma-3-12b/ltx2@v1",
+    "gemma-2-2b-sana@v1": "gemma-2-2b/sana@v1",
+    "qwen3-vl-32b@v1": "qwen3-vl-32b/h3@v1",
+    "qwen3-vl-8b-h3@v1": "qwen3-vl-8b/h3-recovered@v1",
+    "qwen3-vl-4b-lingbot@v1": "qwen3-vl-4b/lingbot@v1",
+    "qwen2.5-vl-7b-hunyuan15@v1": "qwen2.5-vl-7b/hunyuan1.5@v1",
+    "qwen2.5-vl-7b-kandinsky5@v1": "qwen2.5-vl-7b/kandinsky5@v1",
+    "qwen3-4b-zimage@v1": "qwen3-4b/z-image@v1",
+    "qwen3-4b-flux2@v1": "qwen3-4b/flux2-klein@v1",
+    "qwen3-8b-flux2@v1": "qwen3-8b/flux2-klein@v1",
+    "mistral3-24b-flux2@v1": "mistral-small-3.1-24b/flux2-dev@v1",
+    "byt5-small@v1": "byt5-small/default@v1",
+    "byt5-small-glyph@v1": "byt5-small/glyph@v1",
+    "clip-l@v1": "clip-vit-l-14/default@v1",
+    "clip-l-pooled@v1": "clip-vit-l-14/pooled@v1",
+    "clip-l-sd3@v1": "clip-vit-l-14/sd3@v1",
+    "clip-g-sd3@v1": "clip-vit-bigg-14/sd3@v1",
+    "openclip-h14@v1": "clip-vit-h-14-dfn5b/mmaudio@v1",
+}
+
+
+def canonical(encoder_id: str) -> str:
+    """The current id for ``encoder_id`` (legacy ids, with or without their
+    ``@version``, map to the id that replaced them)."""
+    if encoder_id in LEGACY_IDS:
+        return LEGACY_IDS[encoder_id]
+    for old, new in LEGACY_IDS.items():
+        if encoder_id == old.split("@")[0]:
+            return new
+    return encoder_id
+
+
+def route(encoder_id: str, action: str) -> str:
+    """``/v1/{model}/{recipe}@vN/{action}``: the encoder id is the path."""
+    return f"/v1/{canonical(encoder_id)}/{action}"
+
+
 def cache_key(encoder_id: str, tenant: str, prompt: str) -> str:
     digest = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
-    return f"emb:{tenant}:{encoder_id}:{digest}"
+    return f"emb:{tenant}:{canonical(encoder_id)}:{digest}"
 
 
 @dataclass
@@ -227,7 +271,7 @@ class EmbeddingClient:
         redis_host: Optional[str] = None,
         redis_port: int = 6379,
         auth_token: Optional[str] = None,
-        encoder_id: str = "umt5-xxl@v1",
+        encoder_id: str = "umt5-xxl/wan@v1",
         tenant: str = "default",
         timeout: float = 120.0,
         local_cache_bytes: int = 256 * 1024 * 1024,
@@ -340,9 +384,10 @@ class EmbeddingClient:
         encoder. On success the endpoint is the default encoding source
         (``use_by_default: true``); on failure raise, and the caller
         falls back to local/precomputed embeddings."""
-        status, _, data = self._http("POST", "/v1/checkin", {
+        encoder_id = encoder_id or self.encoder_id
+        status, _, data = self._http("POST", route(encoder_id, "checkin"), {
             "client": client,
-            "encoder_id": encoder_id or self.encoder_id,
+            "encoder_id": canonical(encoder_id),
         })
         if status != 200:
             raise EncoderError(
@@ -375,9 +420,10 @@ class EmbeddingClient:
     def prefetch(self, prompt: str, encoder_id: Optional[str] = None,
                  tenant: Optional[str] = None) -> dict:
         """Warm the shared cache without blocking; call at submission time."""
-        status, _, data = self._http("POST", "/v1/prefetch", {
+        encoder_id = encoder_id or self.encoder_id
+        status, _, data = self._http("POST", route(encoder_id, "prefetch"), {
             "prompt": prompt,
-            "encoder_id": encoder_id or self.encoder_id,
+            "encoder_id": canonical(encoder_id),
             "tenant": tenant or self.tenant,
         })
         if status not in (200, 202):
@@ -400,8 +446,8 @@ class EmbeddingClient:
             blob, source = self._encode_local(key, prompt), "local-jax"
         if blob is None:
             try:
-                status, headers, data = self._http("POST", "/v1/encode", {
-                    "prompt": prompt, "encoder_id": encoder_id, "tenant": tenant,
+                status, headers, data = self._http("POST", route(encoder_id, "encode"), {
+                    "prompt": prompt, "encoder_id": canonical(encoder_id), "tenant": tenant,
                 })
             except OSError:
                 if not self._local_available():

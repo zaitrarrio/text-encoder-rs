@@ -192,11 +192,11 @@ mod tests {
     #[test]
     fn parse_flat_object() {
         let m = parse_object(
-            r#"{"prompt": "a \"fox\" 🦊\nline2", "encoder_id": "umt5-xxl@v1", "n": 3.5, "ok": true, "x": null}"#,
+            r#"{"prompt": "a \"fox\" 🦊\nline2", "encoder_id": "umt5-xxl/wan@v1", "n": 3.5, "ok": true, "x": null}"#,
         )
         .unwrap();
         assert_eq!(m["prompt"], Value::Str("a \"fox\" 🦊\nline2".into()));
-        assert_eq!(m["encoder_id"], Value::Str("umt5-xxl@v1".into()));
+        assert_eq!(m["encoder_id"], Value::Str("umt5-xxl/wan@v1".into()));
         assert_eq!(m["n"], Value::Num(3.5));
         assert_eq!(m["ok"], Value::Bool(true));
         assert_eq!(m["x"], Value::Null);

@@ -68,7 +68,7 @@ Console deploy (exact steps):
   4. Expose HTTP port: 8790
   5. Environment variables:
        BACKEND=cuda  DEVICE=cuda  DTYPE=bf16  MODEL_DIR=/models
-       MODEL_URL=<tarball url, if no volume>  ENCODER_ID=umt5-xxl@v1
+       MODEL_URL=<tarball url, if no volume>  ENCODER_ID=umt5-xxl/wan@v1
        CACHE=$CACHE_MODE  REDIS_HOST=${REDIS_HOST:-}  REDIS_PORT=$REDIS_PORT
        AUTH_TOKEN=<your secret>  PORT=8790
   6. Deploy, wait for the pod to run, then:

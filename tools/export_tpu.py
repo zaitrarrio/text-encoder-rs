@@ -34,7 +34,7 @@ Required packages (export machine only, not the serving path):
 Usage:
     python3 export_tpu.py --weights-dir /path/to/umt5-xxl \
         --out /path/to/artifact --batch 4 --seq 512 \
-        --encoder-id umt5-xxl@v1
+        --encoder-id umt5-xxl/wan@v1
 
 --weights-dir is an HF checkpoint dir containing *.safetensors (e.g.
 google/umt5-xxl or a Wan text_encoder/ dir) and optionally config.json.
@@ -320,7 +320,7 @@ def main():
     ap.add_argument("--out", required=True, help="artifact output dir")
     ap.add_argument("--batch", type=int, default=4)
     ap.add_argument("--seq", type=int, default=512)
-    ap.add_argument("--encoder-id", default="umt5-xxl@v1")
+    ap.add_argument("--encoder-id", default="umt5-xxl/wan@v1")
     args = ap.parse_args()
     export(args)
 

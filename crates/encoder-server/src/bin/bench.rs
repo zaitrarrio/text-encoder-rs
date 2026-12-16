@@ -108,7 +108,7 @@ fn main() {
             let Some(prompt) = prompt else { return };
             let t0 = Instant::now();
             let r = service
-                .get_or_encode(&prompt, "umt5-xxl@v1", "default")
+                .get_or_encode(&prompt, "umt5-xxl/wan@v1", "default")
                 .unwrap();
             results.lock().unwrap().push((
                 r.source,

@@ -17,11 +17,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let prompt = "a red fox in a green meadow at dawn";
     println!(
         "prefetch: {}",
-        client.prefetch(prompt, "umt5-xxl@v1", "default")?
+        client.prefetch(prompt, "umt5-xxl/wan@v1", "default")?
     );
-    let (emb, source) = client.get(prompt, "umt5-xxl@v1", "default", Some(512))?;
+    let (emb, source) = client.get(prompt, "umt5-xxl/wan@v1", "default", Some(512))?;
     println!("embedding [{}, {}] source={source}", emb.tokens, emb.dim);
-    let (_, source) = client.get(prompt, "umt5-xxl@v1", "default", Some(512))?;
+    let (_, source) = client.get(prompt, "umt5-xxl/wan@v1", "default", Some(512))?;
     println!("second fetch source={source}");
     println!("metrics: {}", client.metrics()?);
     Ok(())

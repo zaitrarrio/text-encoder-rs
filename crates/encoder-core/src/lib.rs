@@ -15,6 +15,7 @@ pub mod cache;
 pub mod format;
 pub mod json;
 pub mod mock;
+pub mod naming;
 pub mod service;
 pub mod sha256;
 
@@ -90,10 +91,10 @@ impl Embedding {
 /// (NVIDIA CUDA / CPU reference), PJRT (GCP TPU).
 ///
 /// Embeddings are only shareable within one encoder id: every Wan variant
-/// shares `umt5-xxl@v1`, but other families (LTX T5, Hunyuan, H3) live in
+/// shares `umt5-xxl/wan@v1`, but other families (LTX T5, Hunyuan, H3) live in
 /// different spaces and must use different ids.
 pub trait Encoder: Send + Sync {
-    /// Versioned id, e.g. "umt5-xxl@v1". Part of every cache key.
+    /// Versioned id, e.g. "umt5-xxl/wan@v1". Part of every cache key.
     fn id(&self) -> &str;
     fn dim(&self) -> usize;
     fn max_tokens(&self) -> usize;

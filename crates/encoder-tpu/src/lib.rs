@@ -268,7 +268,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
             dir.join("manifest.json"),
-            r#"{"encoder_id":"umt5-xxl@v1","dim":4096,"batch":1,"seq":512,
+            r#"{"encoder_id":"umt5-xxl/wan@v1","dim":4096,"batch":1,"seq":512,
                 "max_tokens":512,
                 "weights":[{"name":"w","dtype":"bf16","shape":[2,2],
                              "file":"weights.bin","offset":0,"len":8}]}"#,

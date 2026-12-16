@@ -35,6 +35,7 @@ class FakeService:
     def __init__(self):
         self.cache = {}
         self.auth_seen = []
+        self.paths = []
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -43,7 +44,7 @@ class FakeService:
 
             def do_GET(self):
                 body = json.dumps(
-                    {"status": "ok", "backend": "tpu", "encoders": ["umt5-xxl@v1"]}
+                    {"status": "ok", "backend": "tpu", "encoders": ["umt5-xxl/wan@v1"]}
                     if self.path == "/health" else {"hits": 1}
                 ).encode()
                 self.send_response(200)
@@ -55,9 +56,10 @@ class FakeService:
             def do_POST(self):
                 outer.auth_seen.append(self.headers.get("Authorization"))
                 req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                key = cache_key(req.get("encoder_id", "umt5-xxl@v1"),
+                key = cache_key(req.get("encoder_id", "umt5-xxl/wan@v1"),
                                 req.get("tenant", "default"), req["prompt"])
-                if self.path == "/v1/prefetch":
+                outer.paths.append(self.path)
+                if self.path.endswith("/prefetch"):
                     outer.cache[key] = blob_for(req["prompt"])
                     body = json.dumps({"key": key, "status": "queued"}).encode()
                     self.send_response(202)
@@ -132,8 +134,8 @@ class FormatTest(unittest.TestCase):
         tokens, dim, data = unpack_embedding(blob)
         self.assertEqual((tokens, dim), (4, 16))
         self.assertEqual(
-            cache_key("umt5-xxl@v1", "default", "hello"),
-            "emb:default:umt5-xxl@v1:" + hashlib.sha256(b"hello").hexdigest(),
+            cache_key("umt5-xxl/wan@v1", "default", "hello"),
+            "emb:default:umt5-xxl/wan@v1:" + hashlib.sha256(b"hello").hexdigest(),
         )
         with self.assertRaises(EncoderError):
             unpack_embedding(b"NOPE" + b"\x00" * 32)
@@ -167,7 +169,7 @@ class ClientTest(unittest.TestCase):
 
     def test_redis_direct(self):
         redis = FakeRedis()
-        key = cache_key("umt5-xxl@v1", "default", "from redis")
+        key = cache_key("umt5-xxl/wan@v1", "default", "from redis")
         redis.store[key.encode()] = blob_for("from redis")
         client = EmbeddingClient(self.service.url, redis_host="127.0.0.1",
                                  redis_port=redis.port)
@@ -223,3 +225,26 @@ class HealthyEndpointSkipsLocalTest(unittest.TestCase):
             client.get("a red fox")
         self.assertEqual(calls, [])
         self.assertFalse(client.local_encoder_loaded)
+
+
+def test_requests_go_to_the_encoder_path_and_legacy_ids_map_to_current_ones():
+    from text_encoder_client.client import canonical, route
+    svc = FakeService()
+    client = EmbeddingClient(svc.url, encoder_id="umt5-xxl@v1")
+    client.get("a fox in the snow")
+    client.prefetch("a heron", encoder_id="clip-g-sd3")
+    assert svc.paths == ["/v1/umt5-xxl/wan@v1/encode", "/v1/clip-vit-bigg-14/sd3@v1/prefetch"]
+    assert canonical("umt5-xxl/wan@v1") == "umt5-xxl/wan@v1"
+    assert route("gemma-4@v1", "encode") == "/v1/gemma-4-12b/ltx2.5@v1/encode"
+    assert cache_key("umt5-xxl@v1", "t", "p") == cache_key("umt5-xxl/wan@v1", "t", "p")
+
+
+def test_legacy_table_matches_the_rust_one():
+    import os, re
+    from text_encoder_client.client import LEGACY_IDS
+    here = os.path.dirname(os.path.abspath(__file__))
+    src = open(os.path.join(here, "../../../crates/encoder-core/src/naming.rs")).read()
+    src = src[src.index("pub const LEGACY"):src.index("];", src.index("pub const LEGACY"))]
+    pairs = re.findall(r'\(\s*"([^"]+)",\s*"([^"]+)",?\s*\)', src)
+    assert len(pairs) == 23
+    assert LEGACY_IDS == {old: new for new, old in pairs}

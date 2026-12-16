@@ -29,7 +29,7 @@ impl MockEncoder {
     }
 
     pub fn umt5(latency: Duration) -> Self {
-        Self::new("umt5-xxl@v1", 4096, 512, latency)
+        Self::new("umt5-xxl/wan@v1", 4096, 512, latency)
     }
 }
 

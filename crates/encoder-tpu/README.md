@@ -61,7 +61,7 @@ On a machine with JAX (TPU or CPU lowering):
 pip install "jax[tpu]" safetensors numpy ml-dtypes
 python3 tools/export_tpu.py \
   --weights-dir /path/to/umt5-xxl \
-  --out /path/to/artifact --batch 4 --seq 512 --encoder-id umt5-xxl@v1
+  --out /path/to/artifact --batch 4 --seq 512 --encoder-id umt5-xxl/wan@v1
 ```
 
 ## Run on a TPU VM
