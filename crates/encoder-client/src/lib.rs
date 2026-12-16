@@ -9,6 +9,15 @@
 
 use encoder_core::cache::SharedCache;
 use encoder_core::json;
+/// `/v1/{id}/{action}` for an encoder id (legacy ids mapped to current ones;
+/// `encoder_core::naming`).
+fn route(encoder_id: &str, action: &str) -> String {
+    format!(
+        "/v1/{}/{action}",
+        encoder_core::naming::canonical(encoder_id)
+    )
+}
+
 use encoder_core::{cache_key, unpack_embedding, Cache, Embedding, Error, MemoryCache, Result};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
@@ -133,7 +142,7 @@ impl EmbeddingClient {
 
     pub fn prefetch(&self, prompt: &str, encoder_id: &str, tenant: &str) -> Result<String> {
         let body = request_json(prompt, encoder_id, tenant);
-        let (_, _, resp) = self.http("POST", "/v1/prefetch", Some(&body))?;
+        let (_, _, resp) = self.http("POST", &route(encoder_id, "prefetch"), Some(&body))?;
         Ok(String::from_utf8_lossy(&resp).into_owned())
     }
 
@@ -149,7 +158,7 @@ impl EmbeddingClient {
             json::escape(client),
             json::escape(encoder_id)
         );
-        let (status, _, resp) = self.http("POST", "/v1/checkin", Some(&body))?;
+        let (status, _, resp) = self.http("POST", &route(encoder_id, "checkin"), Some(&body))?;
         if status != 200 {
             return Err(Error::Msg(format!(
                 "check-in failed {status}: {}",
@@ -231,7 +240,8 @@ impl EmbeddingClient {
         tenant: &str,
     ) -> Result<(Vec<u8>, String)> {
         let body = request_json(prompt, encoder_id, tenant);
-        let (status, headers, resp) = self.http("POST", "/v1/encode", Some(&body))?;
+        let (status, headers, resp) =
+            self.http("POST", &route(encoder_id, "encode"), Some(&body))?;
         if status != 200 {
             return Err(Error::Msg(format!(
                 "encoder service {status}: {}",

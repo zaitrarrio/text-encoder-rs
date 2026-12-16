@@ -1,34 +1,49 @@
 # Shared endpoint: text-encoding.media.gia.sh
 
-One hostname for every model's text encoding. The **path selects the
-encoder model**; each path maps to its own deployment (own GPU, own
-autoscaling), so a busy Wan fleet never queues behind LTX or H3.
+One hostname for every model's text encoding. **The encoder id is the
+path**: `{model}/{recipe}@vN` (`encoder_core::naming`).
 
-| Path | Encoder | Dim | Consumers | Status |
+- `model` is the checkpoint the weights come from, as its Hugging Face
+  name, lower-cased (`umt5-xxl`, `qwen2.5-vl-7b`, `clip-vit-l-14`).
+- `recipe` is the output contract (template, tapped layers, crop,
+  padding), named after the pipeline it reproduces, or `default` for the
+  plain last hidden state. Two recipes of one model are not
+  interchangeable.
+- `vN` is that contract's version: it goes up whenever the output for the
+  same prompt changes.
+
+The same string is the cache namespace, the gateway's origin variable
+(`ORIGIN_` + the id upper-cased, `/ . - @` as `_`) and the log label.
+Each id is its own deployment (own GPU, own scaling), so a busy Wan
+fleet never queues behind LTX or H3. The ids before this convention
+(`umt5-xxl@v1`, routed at `/umt5-xxl/v1/...`) are still accepted, in
+paths, bodies and `ENCODER_ID`, and name the same cache entries.
+
+| Path (`/v1/{id}`) | Encoder | Dim | Consumers | GPU parity (2026-12-16) |
 |---|---|---|---|---|
-| `/umt5-xxl` | `umt5-xxl@v1` (UMT5-XXL) | 4096 | fastwan, longlive, strobe, fastvideo-rs (Wan, LongCat) | backend ready (cudarc/TPU), parity gate open |
-| `/t5-xxl` | `t5-xxl@v1` (T5 v1.1 XXL) | 4096 | ltx-rs (LTX-1), fastvideo-rs (LTX-1, Flux, SD3.5) | backend ready (cudarc T5 kind), parity gate open |
-| `/t5-11b` | `t5-11b@v1` (T5-11B, ReLU FFN) | 1024 | fastvideo-rs (Cosmos) | CPU reference tested (tiny), parity gate open |
-| `/gemma-4` | `gemma-4@v1` (Gemma 4, 49 stacked states) | 188160 | ltx-rs (LTX-2.5), fastvideo-rs (LTX) | backend ready (cudarc), parity gate open |
-| `/gemma-3-12b` | `gemma-3-12b@v1` (Gemma-3-12B, 49 stacked states) | 188160 | fastvideo-rs (LTX-2 / 2.3) | CPU reference tested (tiny), parity gate open |
-| `/qwen3-vl-32b` | `qwen3-vl-32b@v1` (Qwen3-VL-32B, layer 50) | 5120 | h3-rs, fastvideo-rs (H3) | backend ready (cudarc, text-only), parity gate open |
-| `/qwen3-vl-8b-h3` | `qwen3-vl-8b-h3@v1` (recovered Qwen3-VL-8B + ARA LoRA + adapter) | 5120 | fastvideo-rs (H3 recovered 8B) | CPU reference tested (tiny), parity gate open |
-| `/qwen3-vl-4b-lingbot` | `qwen3-vl-4b-lingbot@v1` (final norm, template rows cropped) | 2560 | fastvideo-rs (Lingbot) | CPU reference tested (tiny), parity gate open |
-| `/qwen2.5-vl-7b-hunyuan15` | `qwen2.5-vl-7b-hunyuan15@v1` (hidden_states[-3], crop 108) | 3584 | fastvideo-rs (HunyuanVideo 1.5) | CPU reference tested (tiny), parity gate open |
-| `/qwen2.5-vl-7b-kandinsky5` | `qwen2.5-vl-7b-kandinsky5@v1` (hidden_states[-3], crop 129) | 3584 | fastvideo-rs (Kandinsky 5) | CPU reference tested (tiny), parity gate open |
-| `/qwen3-4b-zimage` | `qwen3-4b-zimage@v1` (hidden_states[-3]) | 2560 | fastvideo-rs (Z-Image) | CPU reference tested (tiny), parity gate open |
-| `/qwen3-4b-flux2` | `qwen3-4b-flux2@v1` (taps 9/18/27, padded 512) | 7680 | fastvideo-rs (Flux2 klein 4B) | CPU reference tested (tiny), parity gate open |
-| `/qwen3-8b-flux2` | `qwen3-8b-flux2@v1` (taps 9/18/27, padded 512) | 12288 | fastvideo-rs (Flux2 klein 9B) | CPU reference tested (tiny), parity gate open |
-| `/mistral3-24b-flux2` | `mistral3-24b-flux2@v1` (taps 10/20/30, padded 512) | 15360 | fastvideo-rs (Flux2 dev) | CPU reference tested (tiny), parity gate open |
-| `/gemma-2-2b-sana` | `gemma-2-2b-sana@v1` (final norm, SANA select_index) | 2304 | fastvideo-rs (SANA-Video) | CPU reference tested (tiny), parity gate open |
-| `/byt5-small` | `byt5-small@v1` (whole prompt, 256 rows) | 1472 | fastvideo-rs (GLM-Image) | CPU reference tested (tiny), parity gate open |
-| `/byt5-small-glyph` | `byt5-small-glyph@v1` (quoted text, rows id != 0; may be 0 rows) | 1472 | fastvideo-rs (HunyuanVideo 1.5) | CPU reference tested (tiny), parity gate open |
-| `/clip-l` | `clip-l@v1` (CLIP-L/14 text, final-LN hidden) | 768 | fastvideo-rs | CPU reference tested (tiny), parity gate open |
-| `/clip-l-pooled` | `clip-l-pooled@v1` (CLIP-L/14, pooled at EOS: 1 row) | 768 | fastvideo-rs (Flux, Kandinsky 5) | CPU reference tested (tiny), parity gate open |
-| `/clip-l-sd3` | `clip-l-sd3@v1` (CLIP-L/14, hidden_states[-2] x 77 + projected pooled row) | 768 | fastvideo-rs (SD3.5) | CPU reference tested (tiny), parity gate open |
-| `/clip-g-sd3` | `clip-g-sd3@v1` (OpenCLIP bigG/14, hidden_states[-2] x 77 + projected pooled row) | 1280 | fastvideo-rs (SD3.5) | CPU reference tested (tiny), parity gate open |
-| `/openclip-h14` | `openclip-h14@v1` (open_clip ViT-H-14 text (DFN5B), 77 unit-norm rows) | 1024 | fastvideo-rs (MMAudio) | CPU reference tested (tiny), parity gate open |
-| `/t5-base` | `t5-base@v1` (T5-base, ReLU FFN) | 768 | fastvideo-rs (Stable Audio Open) | CPU reference tested (tiny), parity gate open |
+| `/v1/umt5-xxl/wan@v1` | (UMT5-XXL) | 4096 | fastwan, longlive, strobe, fastvideo-rs (Wan, LongCat) | bf16 band; CPU backend 3e-5 |
+| `/v1/t5-v1.1-xxl/default@v1` | (T5 v1.1 XXL) | 4096 | ltx-rs (LTX-1), fastvideo-rs (LTX-1, Flux, SD3.5) | bf16 band; CPU backend 5e-5 |
+| `/v1/t5-11b/cosmos@v1` | (T5-11B, ReLU FFN) | 1024 | fastvideo-rs (Cosmos) | not run (fp32 .bin only) |
+| `/v1/gemma-4-12b/ltx2.5@v1` | (Gemma 4, 49 stacked states) | 188160 | ltx-rs (LTX-2.5), fastvideo-rs (LTX) | strict |
+| `/v1/gemma-3-12b/ltx2@v1` | (Gemma-3-12B, 49 stacked states) | 188160 | fastvideo-rs (LTX-2 / 2.3) | strict |
+| `/v1/qwen3-vl-32b/h3@v1` | (Qwen3-VL-32B, layer 50) | 5120 | h3-rs, fastvideo-rs (H3) | rel strict, one row at 0.987 |
+| `/v1/qwen3-vl-8b/h3-recovered@v1` | (recovered Qwen3-VL-8B + ARA LoRA + adapter) | 5120 | fastvideo-rs (H3 recovered 8B) | bf16 band |
+| `/v1/qwen3-vl-4b/lingbot@v1` | (final norm, template rows cropped) | 2560 | fastvideo-rs (Lingbot) | bf16 band |
+| `/v1/qwen2.5-vl-7b/hunyuan1.5@v1` | (hidden_states[-3], crop 108) | 3584 | fastvideo-rs (HunyuanVideo 1.5) | bf16 band (wide: rel 0.29) |
+| `/v1/qwen2.5-vl-7b/kandinsky5@v1` | (hidden_states[-3], crop 129) | 3584 | fastvideo-rs (Kandinsky 5) | bf16 band (wide: rel 0.29) |
+| `/v1/qwen3-4b/z-image@v1` | (hidden_states[-3]) | 2560 | fastvideo-rs (Z-Image) | bf16 band |
+| `/v1/qwen3-4b/flux2-klein@v1` | (taps 9/18/27, padded 512) | 7680 | fastvideo-rs (Flux2 klein 4B) | bf16 band |
+| `/v1/qwen3-8b/flux2-klein@v1` | (taps 9/18/27, padded 512) | 12288 | fastvideo-rs (Flux2 klein 9B) | bf16 band (one padded row 0.950) |
+| `/v1/mistral-small-3.1-24b/flux2-dev@v1` | (taps 10/20/30, padded 512) | 15360 | fastvideo-rs (Flux2 dev) | bf16 band (f32 reference) |
+| `/v1/gemma-2-2b/sana@v1` | (final norm, SANA select_index) | 2304 | fastvideo-rs (SANA-Video) | bf16 band |
+| `/v1/byt5-small/default@v1` | (whole prompt, 256 rows) | 1472 | fastvideo-rs (GLM-Image) | strict |
+| `/v1/byt5-small/glyph@v1` | (quoted text, rows id != 0; may be 0 rows) | 1472 | fastvideo-rs (HunyuanVideo 1.5) | strict |
+| `/v1/clip-vit-l-14/default@v1` | (CLIP-L/14 text, final-LN hidden) | 768 | fastvideo-rs | strict |
+| `/v1/clip-vit-l-14/pooled@v1` | (CLIP-L/14, pooled at EOS: 1 row) | 768 | fastvideo-rs (Flux, Kandinsky 5) | strict |
+| `/v1/clip-vit-l-14/sd3@v1` | (CLIP-L/14, hidden_states[-2] x 77 + projected pooled row) | 768 | fastvideo-rs (SD3.5) | strict |
+| `/v1/clip-vit-bigg-14/sd3@v1` | (OpenCLIP bigG/14, hidden_states[-2] x 77 + projected pooled row) | 1280 | fastvideo-rs (SD3.5) | bf16 rows; CPU backend 1e-5 |
+| `/v1/clip-vit-h-14-dfn5b/mmaudio@v1` | (open_clip ViT-H-14 text (DFN5B), 77 unit-norm rows) | 1024 | fastvideo-rs (MMAudio) | strict |
+| `/v1/t5-base/stable-audio@v1` | (T5-base, ReLU FFN) | 768 | fastvideo-rs (Stable Audio Open) | strict |
 
 Every path is one `ENCODER_KIND` of the same server binary
 (`encoder_cuda::PRESETS`; `ENCODER_ID` alone picks it): the id fixes the
@@ -84,31 +99,38 @@ visible per deployment.
 ## API shape
 
 ```
-POST /umt5-xxl/v1/encode    {prompt, tenant?}   -> binary EMB1 blob
-POST /umt5-xxl/v1/prefetch  {prompt, tenant?}   -> 202
-POST /umt5-xxl/v1/checkin   {client, encoder_id?}
-GET  /umt5-xxl/health
-GET  /v1/encoders           -> registry (all models, dims, paths)
-GET  /health                -> gateway/registry status
+POST /v1/umt5-xxl/wan@v1/encode    {prompt, tenant?}   -> binary EMB1 blob
+POST /v1/umt5-xxl/wan@v1/prefetch  {prompt, tenant?}   -> 202
+POST /v1/umt5-xxl/wan@v1/checkin   {client}
+GET  /v1/umt5-xxl/wan@v1/health
+GET  /v1/encoders                  -> registry (every id, dim, max_tokens, path)
+GET  /health                       -> gateway/registry status
 ```
 
-Bare `/v1/encode` with `encoder_id` in the body still works on a
-single-model deployment; path and body must agree when both are given.
-Cache keys are unchanged (`emb:{tenant}:{encoder_id}:{sha256(prompt)}`),
-so Redis sharing works across every consumer of the same encoder.
+`@` may be sent as `%40`. Bare `/v1/encode` with `encoder_id` in the body
+still works on a single-model deployment; path and body must agree when
+both are given. Cache keys are `emb:{tenant}:{encoder_id}:{sha256(prompt)}`
+with the current id (a legacy id reads the same entry), so Redis sharing
+works across every consumer of the same encoder. Both clients build these
+paths from the id (`route(encoder_id, action)`).
 
 ## Routing layers
 
 - **Public**: Cloudflare Worker gateway (`deploy/cloudflare/`) on
-  `text-encoding.media.gia.sh/*`, strips the model prefix, proxies to
-  the per-model origin (Cloud Run / GKE / RunPod URL), serves the
-  registry at `/v1/encoders`, 501s undeployed models. Auth passes
-  through; origins enforce `AUTH_TOKEN`.
-- **Internal**: Rust workers skip the gateway and call the origin
-  directly with the path prefix (`http://encoder:8790/umt5-xxl`) — the
-  server accepts prefixed routes natively. The Rust client is
-  plain-HTTP (std-only); the Python client speaks HTTPS to the public
-  hostname.
+  `text-encoding.media.gia.sh/*`. It serves the registry at
+  `/v1/encoders`, answers each id's `health` and `checkin` itself (so a
+  check-in never wakes a GPU), 501s undeployed ids, and proxies `encode`
+  / `prefetch` to the id's origin with the canonical path unchanged.
+  The gateway is the auth boundary: callers send `Authorization: Bearer
+  <AUTH_TOKEN>` (a Worker secret); a RunPod load-balancing origin
+  (`*.api.runpod.ai`) gets `RUNPOD_API_KEY` (a Worker secret) instead,
+  other origins the caller's header. While a scaled-to-zero origin
+  starts, the gateway retries for `COLD_START_S` (90 s), then answers
+  503 with `Retry-After`.
+- **Internal**: workers on the same network can call an origin directly
+  at the same paths (`http://encoder:8790/v1/umt5-xxl/wan@v1/encode`).
+  The Rust client is plain-HTTP (std-only); the Python client speaks
+  HTTPS to the public hostname.
 
 ## Going live checklist
 

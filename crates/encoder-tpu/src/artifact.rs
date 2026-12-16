@@ -211,7 +211,7 @@ mod tests {
     use super::*;
 
     const MANIFEST: &str = r#"{
-        "encoder_id": "umt5-xxl@v1",
+        "encoder_id": "umt5-xxl/wan@v1",
         "dim": 4096, "batch": 4, "seq": 512, "max_tokens": 512,
         "weights": [
             {"name": "shared.weight", "dtype": "bf16", "shape": [256384, 4096],
@@ -224,7 +224,7 @@ mod tests {
     #[test]
     fn manifest_parses() {
         let m = parse_manifest(MANIFEST).unwrap();
-        assert_eq!(m.encoder_id, "umt5-xxl@v1");
+        assert_eq!(m.encoder_id, "umt5-xxl/wan@v1");
         assert_eq!((m.dim, m.batch, m.seq, m.max_tokens), (4096, 4, 512, 512));
         assert_eq!(m.weights.len(), 2);
         assert_eq!(m.weights[0].elems(), 256384 * 4096);

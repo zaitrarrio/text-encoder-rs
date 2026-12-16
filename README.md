@@ -34,7 +34,7 @@ DiT worker ──local LRU──► hit
   The client zero-pads to 512 for the DiT. Format is identical to the
   Python prototype this was ported from.
 - **Embeddings are shareable only within an encoder family.** All Wan
-  2.1/2.2 variants share `umt5-xxl@v1` cache entries; LTX T5, Hunyuan, and
+  2.1/2.2 variants share `umt5-xxl/wan@v1` cache entries; LTX T5, Hunyuan, and
   H3 embeddings are different spaces and are namespaced by encoder id. The
   raw 4096-dim output is stored (not DiT-projected), so one entry serves
   Wan 1.3B and 14B. Keys are tenant-namespaced — embeddings are partially
@@ -125,8 +125,8 @@ use encoder_client::{redis_cache, EmbeddingClient};
 let client = EmbeddingClient::new("http://encoder-box:8790")?
     .with_redis(redis_cache("redis-host", 6379))
     .with_auth_token(token);
-client.prefetch(prompt, "umt5-xxl@v1", "default")?;        // at submission
-let (emb, source) = client.get(prompt, "umt5-xxl@v1", "default", Some(512))?;
+client.prefetch(prompt, "umt5-xxl/wan@v1", "default")?;        // at submission
+let (emb, source) = client.get(prompt, "umt5-xxl/wan@v1", "default", Some(512))?;
 // emb: [512, 4096] f32, rows past the prompt zeroed
 ```
 

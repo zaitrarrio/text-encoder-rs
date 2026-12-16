@@ -25,7 +25,8 @@ use std::path::Path;
 /// What a preset is, for registries, mocks and docs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PresetInfo {
-    /// Versioned id; the endpoint path is the part before `@`.
+    /// Versioned id, `{model}/{recipe}@vN` (`encoder_core::naming`); the
+    /// endpoint path is `/v1/{id}`.
     pub id: &'static str,
     pub model: &'static str,
     pub consumers: &'static str,
@@ -58,7 +59,7 @@ const fn p(
 /// Every served encoder.
 pub const PRESETS: &[PresetInfo] = &[
     p(
-        "umt5-xxl@v1",
+        "umt5-xxl/wan@v1",
         "UMT5-XXL encoder",
         "fastwan, longlive, fastvideo-rs (Wan, LongCat)",
         4096,
@@ -66,7 +67,7 @@ pub const PRESETS: &[PresetInfo] = &[
         "umt5",
     ),
     p(
-        "t5-xxl@v1",
+        "t5-v1.1-xxl/default@v1",
         "T5 v1.1 XXL encoder",
         "fastvideo-rs (Flux, SD3.5, LTX-1)",
         4096,
@@ -74,7 +75,7 @@ pub const PRESETS: &[PresetInfo] = &[
         "t5",
     ),
     p(
-        "t5-11b@v1",
+        "t5-11b/cosmos@v1",
         "T5-11B encoder (ReLU FFN)",
         "fastvideo-rs (Cosmos)",
         1024,
@@ -82,7 +83,7 @@ pub const PRESETS: &[PresetInfo] = &[
         "t5",
     ),
     p(
-        "qwen3-vl-32b@v1",
+        "qwen3-vl-32b/h3@v1",
         "Qwen3-VL-32B text, tap 50",
         "h3-rs, fastvideo-rs (H3)",
         5120,
@@ -90,7 +91,7 @@ pub const PRESETS: &[PresetInfo] = &[
         "qwen3vl",
     ),
     p(
-        "gemma-4@v1",
+        "gemma-4-12b/ltx2.5@v1",
         "Gemma 4 (LTX-2.5), 49 stacked states",
         "ltx-rs, fastvideo-rs (LTX-2.5)",
         49 * 3840,
@@ -98,7 +99,7 @@ pub const PRESETS: &[PresetInfo] = &[
         "gemma4",
     ),
     p(
-        "gemma-3-12b@v1",
+        "gemma-3-12b/ltx2@v1",
         "Gemma-3-12B, 49 stacked states",
         "fastvideo-rs (LTX-2 / 2.3)",
         49 * 3840,
@@ -106,7 +107,7 @@ pub const PRESETS: &[PresetInfo] = &[
         "gemma-3-12b",
     ),
     p(
-        "qwen3-vl-8b-h3@v1",
+        "qwen3-vl-8b/h3-recovered@v1",
         "recovered Qwen3-VL-8B + ARA + adapter",
         "fastvideo-rs (H3 recovered 8B)",
         5120,
@@ -114,7 +115,7 @@ pub const PRESETS: &[PresetInfo] = &[
         "qwen3-vl-8b-h3",
     ),
     p(
-        "qwen3-vl-4b-lingbot@v1",
+        "qwen3-vl-4b/lingbot@v1",
         "Qwen3-VL-4B text, final norm, template cropped",
         "fastvideo-rs (Lingbot)",
         2560,
@@ -122,7 +123,7 @@ pub const PRESETS: &[PresetInfo] = &[
         "qwen3-vl-4b-lingbot",
     ),
     p(
-        "qwen2.5-vl-7b-hunyuan15@v1",
+        "qwen2.5-vl-7b/hunyuan1.5@v1",
         "Qwen2.5-VL-7B text, hidden_states[-3], crop 108",
         "fastvideo-rs (HunyuanVideo 1.5)",
         3584,
@@ -130,7 +131,7 @@ pub const PRESETS: &[PresetInfo] = &[
         "qwen2.5-vl-7b-hunyuan15",
     ),
     p(
-        "qwen2.5-vl-7b-kandinsky5@v1",
+        "qwen2.5-vl-7b/kandinsky5@v1",
         "Qwen2.5-VL-7B text, hidden_states[-3], crop 129",
         "fastvideo-rs (Kandinsky 5)",
         3584,
@@ -138,7 +139,7 @@ pub const PRESETS: &[PresetInfo] = &[
         "qwen2.5-vl-7b-kandinsky5",
     ),
     p(
-        "qwen3-4b-zimage@v1",
+        "qwen3-4b/z-image@v1",
         "Qwen3(-VL)-4B text, hidden_states[-3]",
         "fastvideo-rs (Z-Image)",
         2560,
@@ -146,7 +147,7 @@ pub const PRESETS: &[PresetInfo] = &[
         "qwen3-4b-zimage",
     ),
     p(
-        "qwen3-4b-flux2@v1",
+        "qwen3-4b/flux2-klein@v1",
         "Qwen3-4B, taps 9/18/27, padded 512",
         "fastvideo-rs (Flux2 klein 4B)",
         3 * 2560,
@@ -154,7 +155,7 @@ pub const PRESETS: &[PresetInfo] = &[
         "qwen3-4b-flux2",
     ),
     p(
-        "qwen3-8b-flux2@v1",
+        "qwen3-8b/flux2-klein@v1",
         "Qwen3-8B, taps 9/18/27, padded 512",
         "fastvideo-rs (Flux2 klein 9B)",
         3 * 4096,
@@ -162,7 +163,7 @@ pub const PRESETS: &[PresetInfo] = &[
         "qwen3-8b-flux2",
     ),
     p(
-        "mistral3-24b-flux2@v1",
+        "mistral-small-3.1-24b/flux2-dev@v1",
         "Mistral-Small-3.1-24B, taps 10/20/30, padded 512",
         "fastvideo-rs (Flux2 dev)",
         3 * 5120,
@@ -170,7 +171,7 @@ pub const PRESETS: &[PresetInfo] = &[
         "mistral3-24b-flux2",
     ),
     p(
-        "gemma-2-2b-sana@v1",
+        "gemma-2-2b/sana@v1",
         "Gemma-2-2B, final norm, SANA select_index",
         "fastvideo-rs (SANA-Video)",
         2304,
@@ -178,7 +179,7 @@ pub const PRESETS: &[PresetInfo] = &[
         "gemma-2-2b-sana",
     ),
     p(
-        "byt5-small@v1",
+        "byt5-small/default@v1",
         "ByT5-small, whole prompt, 256 rows unmasked",
         "fastvideo-rs (GLM-Image)",
         1472,
@@ -186,7 +187,7 @@ pub const PRESETS: &[PresetInfo] = &[
         "byt5-small",
     ),
     p(
-        "byt5-small-glyph@v1",
+        "byt5-small/glyph@v1",
         "ByT5-small, quoted glyph text, rows id != 0",
         "fastvideo-rs (HunyuanVideo 1.5)",
         1472,
@@ -194,7 +195,7 @@ pub const PRESETS: &[PresetInfo] = &[
         "byt5-small-glyph",
     ),
     p(
-        "clip-l@v1",
+        "clip-vit-l-14/default@v1",
         "CLIP-L/14 text, final-LN hidden",
         "fastvideo-rs (Stable Audio fallback)",
         768,
@@ -202,7 +203,7 @@ pub const PRESETS: &[PresetInfo] = &[
         "clip-l",
     ),
     p(
-        "clip-l-pooled@v1",
+        "clip-vit-l-14/pooled@v1",
         "CLIP-L/14 text, pooled at EOS",
         "fastvideo-rs (Flux, Kandinsky 5)",
         768,
@@ -210,7 +211,7 @@ pub const PRESETS: &[PresetInfo] = &[
         "clip-l-pooled",
     ),
     p(
-        "clip-l-sd3@v1",
+        "clip-vit-l-14/sd3@v1",
         "CLIP-L/14 text, hidden_states[-2] x 77 + projected pooled row",
         "fastvideo-rs (SD3.5)",
         768,
@@ -218,7 +219,7 @@ pub const PRESETS: &[PresetInfo] = &[
         "clip-l-sd3",
     ),
     p(
-        "clip-g-sd3@v1",
+        "clip-vit-bigg-14/sd3@v1",
         "OpenCLIP bigG/14 text, hidden_states[-2] x 77 + projected pooled row",
         "fastvideo-rs (SD3.5)",
         1280,
@@ -226,7 +227,7 @@ pub const PRESETS: &[PresetInfo] = &[
         "clip-g-sd3",
     ),
     p(
-        "openclip-h14@v1",
+        "clip-vit-h-14-dfn5b/mmaudio@v1",
         "open_clip ViT-H-14 text (DFN5B), 77 unit-norm token rows",
         "fastvideo-rs (MMAudio)",
         1024,
@@ -234,7 +235,7 @@ pub const PRESETS: &[PresetInfo] = &[
         "openclip-h14",
     ),
     p(
-        "t5-base@v1",
+        "t5-base/stable-audio@v1",
         "T5-base encoder (ReLU FFN)",
         "fastvideo-rs (Stable Audio Open)",
         768,
@@ -244,6 +245,7 @@ pub const PRESETS: &[PresetInfo] = &[
 ];
 
 pub fn info(id: &str) -> Option<&'static PresetInfo> {
+    let id = encoder_core::naming::canonical(id);
     PRESETS.iter().find(|p| p.id == id)
 }
 
@@ -638,8 +640,11 @@ mod tests {
                 }
             }
         }
-        assert_eq!(info("gemma-3-12b@v1").unwrap().dim, 49 * 3840);
-        assert_eq!(by_kind("clip-l-pooled").unwrap().id, "clip-l-pooled@v1");
+        assert_eq!(info("gemma-3-12b/ltx2@v1").unwrap().dim, 49 * 3840);
+        assert_eq!(
+            by_kind("clip-l-pooled").unwrap().id,
+            "clip-vit-l-14/pooled@v1"
+        );
     }
 
     #[test]
@@ -679,7 +684,10 @@ mod tests {
             DecoderConfig::gemma2_2b_sana(1).out_dim()
         );
         assert_eq!(d("byt5-small"), Umt5Config::byt5_small().d_model);
-        assert_eq!(info("t5-11b@v1").unwrap().dim, Umt5Config::t5_11b().d_model);
+        assert_eq!(
+            info("t5-11b/cosmos@v1").unwrap().dim,
+            Umt5Config::t5_11b().d_model
+        );
         assert_eq!(d("clip-l"), ClipConfig::clip_l(ClipOutput::Hidden).hidden);
         assert_eq!(d("clip-g-sd3"), ClipConfig::clip_g(ClipOutput::Sd3).hidden);
         assert_eq!(d("openclip-h14"), ClipConfig::open_clip_h14().hidden);
@@ -770,10 +778,17 @@ mod tests {
         )
         .unwrap();
         let none = Path::new("unused-tokenizer.json");
-        let plain = open_kind("byt5-small", "byt5-small@v1", none, &dir, DeviceKind::Cpu).unwrap();
+        let plain = open_kind(
+            "byt5-small",
+            "byt5-small/default@v1",
+            none,
+            &dir,
+            DeviceKind::Cpu,
+        )
+        .unwrap();
         let glyph = open_kind(
             "byt5-small-glyph",
-            "byt5-small-glyph@v1",
+            "byt5-small/glyph@v1",
             none,
             &dir,
             DeviceKind::Cpu,
@@ -799,16 +814,32 @@ mod tests {
     }
 
     #[test]
+    fn every_preset_follows_the_naming_convention() {
+        use encoder_core::naming;
+        assert_eq!(PRESETS.len(), naming::LEGACY.len());
+        for p in PRESETS {
+            assert!(naming::is_well_formed(p.id), "{}", p.id);
+            assert!(
+                naming::LEGACY.iter().any(|(new, _)| *new == p.id),
+                "{} missing from naming::LEGACY",
+                p.id
+            );
+        }
+    }
+
+    #[test]
     fn the_gateway_registers_every_preset() {
         let js = include_str!("../../../deploy/cloudflare/gateway.js");
         for p in PRESETS {
-            let alias = p.id.split('@').next().unwrap();
             assert!(
                 js.contains(&format!("encoder_id: \"{}\"", p.id)),
                 "{}",
                 p.id
             );
-            assert!(js.contains(&format!("  \"{alias}\": \"ORIGIN_")), "{alias}");
+        }
+        for (new, old) in encoder_core::naming::LEGACY {
+            let alias = old.split('@').next().unwrap();
+            assert!(js.contains(&format!("  \"{alias}\": \"{new}\"")), "{alias}");
         }
     }
 }

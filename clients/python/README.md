@@ -40,7 +40,7 @@ emb = await client.get(prompt, pad_to=512)
 
 Lookup order mirrors the Rust client: local in-process LRU → Redis
 directly (key is computable from the prompt, no tokenizer needed) →
-encoder HTTP. Defaults: `encoder_id="umt5-xxl@v1"`, `tenant="default"`,
+encoder HTTP. Defaults: `encoder_id="umt5-xxl/wan@v1"`, `tenant="default"`,
 both overridable per client or per call.
 
 Without numpy, `emb.data` is a flat `array('f')` and `emb.shape` gives

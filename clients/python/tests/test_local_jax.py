@@ -98,7 +98,7 @@ class FallbackTest(unittest.TestCase):
         self.assertEqual(emb.source, "local-jax")
         self.assertEqual(local.calls, 1)
         # Written through to Redis under the shared key.
-        key = cache_key("umt5-xxl@v1", "default", "offline prompt").encode()
+        key = cache_key("umt5-xxl/wan@v1", "default", "offline prompt").encode()
         self.assertEqual(redis.store[key], blob_for("offline prompt"))
         # Second fetch: local LRU, no re-encode.
         self.assertEqual(client.get("offline prompt").source, "local")

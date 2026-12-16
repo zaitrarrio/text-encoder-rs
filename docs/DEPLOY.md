@@ -98,7 +98,7 @@ deploy scripts.
 | `KERNEL_CUBIN_DIR` | `/usr/local/share/text-encoder/kernels` in cuda image | AOT cubin dir; missing cubin ⇒ NVRTC fallback |
 | `TPU_ARTIFACT_DIR` | `/artifacts` in tpu image | compiled PJRT artifacts |
 | `PJRT_PLUGIN_PATH` | `/lib/libtpu.so` | host libtpu, bind-mounted on TPU VMs |
-| `ENCODER_ID` | `umt5-xxl@v1` | versioned encoder id; namespaces the cache |
+| `ENCODER_ID` | `umt5-xxl/wan@v1` | versioned encoder id; namespaces the cache |
 | `CACHE` | `memory` | `memory` \| `redis` |
 | `REDIS_HOST` / `REDIS_PORT` | — / `6379` | shared embedding cache |
 | `AUTH_TOKEN` | — | bearer token; **required** anywhere reachable |

@@ -1,8 +1,13 @@
 //! Text-encoder service binary.
 //!
-//! Path-based model routing (text-encoding.media.gia.sh):
-//!   POST /{alias}/v1/encode|prefetch|checkin, GET /{alias}/health
-//!   alias = encoder id without version ("umt5-xxl" -> "umt5-xxl@v1").
+//! Path-based model routing (text-encoding.media.gia.sh): the encoder id
+//! is the path (`encoder_core::naming`, `{model}/{recipe}@vN`):
+//!   POST /v1/{model}/{recipe}@vN/encode|prefetch|checkin
+//!   GET  /v1/{model}/{recipe}@vN/health
+//!   (legacy: /{alias}/v1/... with the ids before the convention,
+//!   "umt5-xxl" -> "umt5-xxl/wan@v1"; legacy ids in bodies and ENCODER_ID
+//!   are accepted too)
+//!   GET  /ping         -> 200 once loaded (RunPod load-balancing probe)
 //!   GET  /v1/encoders  -> registered encoders with dim/max_tokens/path
 //!   POST /v1/checkin   {client, encoder_id?, version?} -> opt-in
 //!                      handshake; success means "use this endpoint by
@@ -24,6 +29,7 @@
 
 use encoder_core::cache::SharedCache;
 use encoder_core::json::{self, Value};
+use encoder_core::naming;
 use encoder_core::{
     Dtype, Encoder, EncoderService, Error, MemoryCache, MockEncoder, RedisCache, Result,
     ServiceConfig,
@@ -35,6 +41,12 @@ use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
+
+/// `ENCODER_ID`, legacy ids mapped to the current ones.
+#[allow(dead_code)]
+fn encoder_id_env(default: &str) -> String {
+    naming::canonical(&env_or("ENCODER_ID", default)).to_string()
+}
 
 fn env_or(key: &str, default: &str) -> String {
     std::env::var(key).unwrap_or_else(|_| default.to_string())
@@ -48,10 +60,30 @@ fn build_encoders(backend: &str) -> Result<Vec<Arc<dyn Encoder>>> {
             #[allow(unused_mut)]
             let mut encoders = vec![
                 Arc::new(MockEncoder::umt5(latency)) as Arc<dyn Encoder>,
-                Arc::new(MockEncoder::new("t5-xxl@v1", 4096, 512, latency)),
-                Arc::new(MockEncoder::new("clip-l@v1", 768, 77, latency / 8)),
-                Arc::new(MockEncoder::new("qwen3-vl-32b@v1", 5120, 1024, latency * 4)),
-                Arc::new(MockEncoder::new("gemma-4@v1", 49 * 3840, 1024, latency * 2)),
+                Arc::new(MockEncoder::new(
+                    "t5-v1.1-xxl/default@v1",
+                    4096,
+                    512,
+                    latency,
+                )),
+                Arc::new(MockEncoder::new(
+                    "clip-vit-l-14/default@v1",
+                    768,
+                    77,
+                    latency / 8,
+                )),
+                Arc::new(MockEncoder::new(
+                    "qwen3-vl-32b/h3@v1",
+                    5120,
+                    1024,
+                    latency * 4,
+                )),
+                Arc::new(MockEncoder::new(
+                    "gemma-4-12b/ltx2.5@v1",
+                    49 * 3840,
+                    1024,
+                    latency * 2,
+                )),
             ];
             // Every other served id, with its real dim / token cap.
             #[cfg(feature = "encoder")]
@@ -91,11 +123,10 @@ fn build_encoders(backend: &str) -> Result<Vec<Arc<dyn Encoder>>> {
                 // the ENCODER_ID alias, else umt5.
                 let kind = env_or("ENCODER_KIND", "");
                 let kind = if kind.is_empty() {
-                    let alias = env_or("ENCODER_ID", "");
-                    let alias = alias.split('@').next().unwrap_or("");
+                    let id = encoder_id_env("");
                     encoder_cuda::PRESETS
                         .iter()
-                        .find(|p| p.id.split('@').next() == Some(alias))
+                        .find(|p| p.id == id)
                         .map_or("umt5", |p| p.kind)
                         .to_string()
                 } else {
@@ -103,7 +134,7 @@ fn build_encoders(backend: &str) -> Result<Vec<Arc<dyn Encoder>>> {
                 };
                 let encoder: Arc<dyn Encoder> = match kind.as_str() {
                     "qwen3vl" => Arc::from(encoder_cuda::open_qwen(
-                        env_or("ENCODER_ID", "qwen3-vl-32b@v1"),
+                        encoder_id_env("qwen3-vl-32b/h3@v1"),
                         &tokenizer,
                         &model_dir,
                         encoder_cuda::QwenConfig::h3(),
@@ -111,7 +142,7 @@ fn build_encoders(backend: &str) -> Result<Vec<Arc<dyn Encoder>>> {
                         bf16,
                     )?),
                     "gemma4" => Arc::from(encoder_cuda::open_gemma(
-                        env_or("ENCODER_ID", "gemma-4@v1"),
+                        encoder_id_env("gemma-4-12b/ltx2.5@v1"),
                         &tokenizer,
                         &model_dir,
                         encoder_cuda::GemmaConfig::ltx25(),
@@ -130,7 +161,7 @@ fn build_encoders(backend: &str) -> Result<Vec<Arc<dyn Encoder>>> {
                                     encoder_cuda::Umt5Config::from_hf_json(
                                         &std::fs::read_to_string(&candidate)?,
                                     )?
-                                } else if env_or("ENCODER_ID", "").starts_with("t5-11b@") {
+                                } else if encoder_id_env("").starts_with("t5-11b/") {
                                     encoder_cuda::Umt5Config::t5_11b()
                                 } else if kind == "t5" {
                                     encoder_cuda::Umt5Config::t5_xxl()
@@ -140,12 +171,12 @@ fn build_encoders(backend: &str) -> Result<Vec<Arc<dyn Encoder>>> {
                             }
                         };
                         let default_id = if kind == "t5" {
-                            "t5-xxl@v1"
+                            "t5-v1.1-xxl/default@v1"
                         } else {
-                            "umt5-xxl@v1"
+                            "umt5-xxl/wan@v1"
                         };
                         Arc::from(encoder_cuda::open_umt5(
-                            env_or("ENCODER_ID", default_id),
+                            encoder_id_env(default_id),
                             &tokenizer,
                             &model_dir,
                             cfg,
@@ -162,7 +193,7 @@ fn build_encoders(backend: &str) -> Result<Vec<Arc<dyn Encoder>>> {
                             .to_string();
                         Arc::from(encoder_cuda::open_kind(
                             other,
-                            env_or("ENCODER_ID", &default_id),
+                            encoder_id_env(&default_id),
                             &tokenizer,
                             &model_dir,
                             device,
@@ -236,7 +267,7 @@ fn run() -> Result<()> {
     let default_encoder = encoders
         .first()
         .map(|e| e.id().to_string())
-        .unwrap_or_else(|| "umt5-xxl@v1".to_string());
+        .unwrap_or_else(|| "umt5-xxl/wan@v1".to_string());
     let config = ServiceConfig {
         batch_window: Duration::from_millis(env_or("BATCH_WINDOW_MS", "10").parse().unwrap_or(10)),
         max_batch: env_or("MAX_BATCH", "32").parse().unwrap_or(32),
@@ -321,10 +352,13 @@ fn handle(app: &App, stream: TcpStream) -> Result<()> {
     // path (alias = id without "@version"); bare /v1/... uses the body
     // encoder_id or the server default. Query strings are ignored.
     let clean_path = path.split('?').next().unwrap_or("").to_string();
-    let (path_encoder, route) = resolve_route(app, &clean_path);
+    let (path_encoder, route) = resolve_route(&clean_path);
     let route = route.as_str();
 
     match (method.as_str(), route) {
+        // RunPod's load-balancing workers are probed at /ping; the server
+        // listens only once its encoder is loaded, so it is ready.
+        ("GET", "/ping") => send_json(&mut writer, 200, "{\"status\":\"ok\"}"),
         ("GET", "/health") | ("GET", "/") => {
             let encoders = app
                 .service
@@ -360,11 +394,10 @@ fn handle(app: &App, stream: TcpStream) -> Result<()> {
                 .encoder_info()
                 .iter()
                 .map(|(id, dim, max)| {
-                    let alias = id.split('@').next().unwrap_or(id);
                     format!(
-                        "{{\"encoder_id\":\"{}\",\"path\":\"/{}\",\"dim\":{},\"max_tokens\":{}}}",
+                        "{{\"encoder_id\":\"{}\",\"path\":\"/v1/{}\",\"dim\":{},\"max_tokens\":{}}}",
                         json::escape(id),
-                        json::escape(alias),
+                        json::escape(id),
                         dim,
                         max
                     )
@@ -381,7 +414,7 @@ fn handle(app: &App, stream: TcpStream) -> Result<()> {
             let encoder_id = path_encoder
                 .clone()
                 .unwrap_or_else(|| match req.get("encoder_id") {
-                    Some(Value::Str(s)) => s.clone(),
+                    Some(Value::Str(s)) => naming::canonical(s).to_string(),
                     _ => app.default_encoder.clone(),
                 });
             let client = match req.get("client") {
@@ -397,17 +430,16 @@ fn handle(app: &App, stream: TcpStream) -> Result<()> {
                 Some((id, dim, max)) => {
                     app.checkins
                         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    let alias = id.split('@').next().unwrap_or(&id).to_string();
                     send_json(
                         &mut writer,
                         200,
                         &format!(
                             "{{\"status\":\"ok\",\"client\":\"{}\",\"encoder_id\":\"{}\",\
-                             \"path\":\"/{}\",\"dim\":{},\"max_tokens\":{},\
+                             \"path\":\"/v1/{}\",\"dim\":{},\"max_tokens\":{},\
                              \"backend\":\"{}\",\"use_by_default\":true}}",
                             json::escape(&client),
                             json::escape(&id),
-                            json::escape(&alias),
+                            json::escape(&id),
                             dim,
                             max,
                             json::escape(&app.backend)
@@ -443,7 +475,7 @@ fn handle(app: &App, stream: TcpStream) -> Result<()> {
                 _ => return send_json(&mut writer, 400, "{\"error\":\"missing prompt\"}"),
             };
             let body_encoder = match req.get("encoder_id") {
-                Some(Value::Str(s)) => Some(s.clone()),
+                Some(Value::Str(s)) => Some(naming::canonical(s).to_string()),
                 _ => None,
             };
             if let (Some(p), Some(b)) = (&path_encoder, &body_encoder) {
@@ -503,24 +535,15 @@ fn handle(app: &App, stream: TcpStream) -> Result<()> {
     }
 }
 
-/// Split "/umt5-xxl/v1/encode" into (Some("umt5-xxl@v1"), "/v1/encode")
-/// when the first segment is a registered encoder alias; otherwise the
-/// path is returned unchanged with no path encoder.
-fn resolve_route(app: &App, path: &str) -> (Option<String>, String) {
-    let trimmed = path.trim_start_matches('/');
-    if let Some((alias, rest)) = trimmed.split_once('/') {
-        for id in app.service.encoder_ids() {
-            if id.split('@').next() == Some(alias) || id == alias {
-                return (Some(id), format!("/{rest}"));
-            }
-        }
-        // Unknown alias under a known route shape: still strip it so the
-        // handler can 404 on the encoder, not the route. Only for /v1/*.
-        if rest.starts_with("v1/") || rest == "health" {
-            return (Some(alias.to_string()), format!("/{rest}"));
-        }
+/// Split a request path into the encoder it names and the route under it
+/// (`encoder_core::naming::split_path`: `/v1/{model}/{recipe}@vN/encode`,
+/// or a legacy `/{alias}/v1/encode`); otherwise the path is returned
+/// unchanged with no path encoder.
+fn resolve_route(path: &str) -> (Option<String>, String) {
+    match naming::split_path(path) {
+        Some((id, route)) => (Some(id), route),
+        None => (None, path.to_string()),
     }
-    (None, path.to_string())
 }
 
 fn send_error(writer: &mut TcpStream, e: &Error) -> Result<()> {
