@@ -85,9 +85,17 @@ SPECS = {
     "openclip-h14@v1": ("openclip-h14", "mmaudio-44k-v2/safetensors/clip_dfn5b_h14_384.safetensors",
                         "mmaudio-44k-v2/DFN5B-CLIP-ViT-H-14-384/tokenizer.json", "open_clip"),
     "t5-base@v1": ("t5-base", "t5-base", "t5-base/tokenizer.json", "t5"),
+    # The first four presets (one attention kernel with the rest).
+    "umt5-xxl@v1": ("umt5", "wan21-t2v-1.3b/text_encoder", "wan21-t2v-1.3b/tokenizer/tokenizer.json", "umt5"),
+    # T5 v1.1 shares T5's SentencePiece vocabulary (t5-base's tokenizer.json).
+    "t5-xxl@v1": ("t5", "ltx-video/text_encoder", "t5-base/tokenizer.json", "umt5"),
+    "qwen3-vl-32b@v1": ("qwen3vl", "h3-base/text_encoder", "h3-base/tokenizer/tokenizer.json", "qwen3vl_h3"),
+    "gemma-4@v1": ("gemma4", "ltx25/text_encoder", "ltx25/tokenizer/tokenizer.json", "gemma4"),
 }
 
-DEV = "cuda"
+# PARITY_REF_DEVICE=cpu runs the references on the host (an f32 Mistral-24B
+# does not fit beside nothing on a 96 GB card); PARITY_REF_F32=1 forces f32.
+DEV = os.environ.get("PARITY_REF_DEVICE", "cuda")
 
 
 def find(roots, rel):
@@ -116,9 +124,9 @@ def parse_emb1(blob):
     return a.reshape(tokens, dim)
 
 
-def post(port, prompt):
+def post(port, prompt, tenant="parity"):
     req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/encode",
-                                 data=json.dumps({"prompt": prompt, "tenant": "parity"}).encode(),
+                                 data=json.dumps({"prompt": prompt, "tenant": tenant}).encode(),
                                  headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=1800) as r:
         return parse_emb1(r.read())
@@ -126,7 +134,7 @@ def post(port, prompt):
 
 def run_server(args, eid, kind, model, tok, log):
     port = 18790
-    env = dict(os.environ, BACKEND="cuda", ENCODER_KIND=kind, ENCODER_ID=eid, MODEL_DIR=model,
+    env = dict(os.environ, BACKEND=os.environ.get("PARITY_BACKEND", "cuda"), ENCODER_KIND=kind, ENCODER_ID=eid, MODEL_DIR=model,
                EMBEDDING_DTYPE="fp32", PORT=str(port), CACHE="memory", BATCH_WINDOW_MS="200",
                MAX_BATCH="8", TTL_S="1")
     if tok:
@@ -148,10 +156,9 @@ def run_server(args, eid, kind, model, tok, log):
             t = time.time()
             single.append(post(port, p))
             times.append(time.time() - t)
-        # Concurrently, with prompts the cache has not seen: a padded batch.
-        tagged = [p + " " for p in PROMPTS]
-        with cf.ThreadPoolExecutor(len(tagged)) as ex:
-            batched = list(ex.map(lambda p: post(port, p), tagged))
+        # Concurrently under another tenant (another cache key): a padded batch.
+        with cf.ThreadPoolExecutor(len(PROMPTS)) as ex:
+            batched = list(ex.map(lambda p: post(port, p, "parity-batch"), PROMPTS))
         return single, batched, load_s, times
     finally:
         proc.terminate()
@@ -168,6 +175,8 @@ def hf_dtype(model_dir):
     total = 0
     for root, _, files in os.walk(model_dir):
         total += sum(os.path.getsize(os.path.join(root, f)) for f in files if f.endswith(".safetensors"))
+    if os.environ.get("PARITY_REF_F32") == "1":
+        return torch.float32
     return torch.float32 if 2 * total < 60e9 else torch.bfloat16
 
 
@@ -218,9 +227,9 @@ def hidden_states(tower, ids, mask=None):
     return [h[0].float() for h in out.hidden_states]
 
 
-def ref_decoder(kind, model_dir, tok, prompts):
+def ref_decoder(kind, model_dir, tok, prompts, dtype=None):
     """Every decoder contract; returns a list of [rows, dim] arrays."""
-    dt = hf_dtype(model_dir)
+    dt = dtype or hf_dtype(model_dir)
     if kind == "gemma3":
         m = load_hf("Gemma3ForConditionalGeneration", model_dir, dt)
         t = text_tower(m)
@@ -232,6 +241,16 @@ def ref_decoder(kind, model_dir, tok, prompts):
             hs = hidden_states(t, ids[:1024])
             outs.append(torch.cat(hs, -1))
         return outs
+    if kind == "qwen3vl_h3":
+        # H3: the raw prompt, hidden_states[50] of 64 (no final norm).
+        m = load_hf("Qwen3VLForConditionalGeneration", model_dir, dt)
+        t = text_tower(m)
+        return [hidden_states(t, enc(tok, p, False)[:1024])[50] for p in prompts]
+    if kind == "gemma4":
+        # LTX-2.5: the stripped prompt, no BOS, all 49 states stacked.
+        m = load_hf("AutoModel", model_dir, dt)
+        t = text_tower(m)
+        return [torch.cat(hidden_states(t, enc(tok, p.strip(), False)[:1024]), -1) for p in prompts]
     if kind == "lingbot":
         m = load_hf("Qwen3VLForConditionalGeneration", model_dir, dt)
         t = text_tower(m)
@@ -239,7 +258,10 @@ def ref_decoder(kind, model_dir, tok, prompts):
         crop = len(enc(tok, pre, False))
         return [hidden_states(t, enc(tok, pre + p + suf, False))[-1][crop:] for p in prompts]
     if kind == "qwen25":
-        m = load_hf("Qwen2_5_VLForConditionalGeneration", model_dir, dt)
+        import transformers
+        full = hasattr(transformers.AutoConfig.from_pretrained(model_dir), "vision_config")
+        # HunyuanVideo 1.5 ships the text tower alone (Qwen2_5_VLTextConfig).
+        m = load_hf("Qwen2_5_VLForConditionalGeneration" if full else "AutoModel", model_dir, dt)
         t = text_tower(m)
         crop, cap = (108, 1108) if "hy15" in model_dir else (129, 641)
         return [hidden_states(t, enc(tok, HUNYUAN_SYSTEM + "\n" + p, True)[:cap])[-3][crop:] for p in prompts]
@@ -282,7 +304,7 @@ def ref_decoder(kind, model_dir, tok, prompts):
 
 
 @torch.no_grad()
-def ref_h3_8b(model_dir, tok, prompts):
+def ref_h3_8b(model_dir, tok, prompts, dtype=None):
     import transformers
     base = os.path.join(model_dir, "qwen3vl_8b_minimax_h3_recovered_bf16.safetensors")
     sd = load_file(base)
@@ -307,13 +329,14 @@ def ref_h3_8b(model_dir, tok, prompts):
     missing, unexpected = m.load_state_dict({k: v for k, v in own.items() if not k.startswith("norm.")}, strict=False)
     print("  missing", missing, "unexpected", unexpected[:5])
     m.norm = torch.nn.Identity()
-    m = m.to(DEV, torch.float32).eval()
-    adf = {k: v.to(DEV, torch.float32) for k, v in ad.items()}
+    m = m.to(DEV, dtype or torch.float32).eval()
+    adf = {k: v.to(DEV, dtype or torch.float32) for k, v in ad.items()}
 
     def adapter(x):
+        x = x.to(adf["norm.weight"].dtype)
         xn = x * torch.rsqrt(x.pow(2).mean(-1, keepdim=True) + 1e-6) * adf["norm.weight"]
         lin = lambda n, v: F.linear(v, adf[n + ".weight"], adf.get(n + ".bias"))
-        return lin("proj", xn) + lin("up", F.silu(lin("down", xn)))
+        return (lin("proj", xn) + lin("up", F.silu(lin("down", xn)))).float()
 
     return [adapter(hidden_states(m, enc(tok, p, False)[:1024])[-1]) for p in prompts]
 
@@ -358,6 +381,27 @@ def ref_t5(model_dir, tok, prompts, kind):
     return outs
 
 
+def clean_prompt(p):
+    import html
+    for a, b in [("&amp;", "&"), ("&lt;", "<"), ("&gt;", ">"), ("&quot;", '"'), ("&#39;", "'")]:
+        p = p.replace(a, b)
+    return " ".join(p.split())
+
+
+@torch.no_grad()
+def ref_umt5(model_dir, tok, prompts):
+    """Wan / LTX-1 / Flux: cleaned prompt with </s>, 512 cap, final-normed rows."""
+    import transformers
+    cfg = transformers.AutoConfig.from_pretrained(model_dir)
+    cls = transformers.UMT5EncoderModel if cfg.model_type == "umt5" else transformers.T5EncoderModel
+    m = cls.from_pretrained(model_dir, torch_dtype=torch.float32).to(DEV).eval()
+    outs = []
+    for p in prompts:
+        ids = enc(tok, clean_prompt(p), True)[:512]
+        outs.append(m(input_ids=torch.tensor([ids], device=DEV)).last_hidden_state[0].float())
+    return outs
+
+
 def declared_pad(tokenizer_json, tok):
     d = os.path.dirname(tokenizer_json)
     for f in ["tokenizer_config.json", "special_tokens_map.json"]:
@@ -373,10 +417,22 @@ def declared_pad(tokenizer_json, tok):
 
 
 @torch.no_grad()
-def ref_clip(model_dir, tokenizer_json, tok, prompts, kind):
+def ref_clip(model_dir, tokenizer_json, tok, prompts, kind, dtype=None):
     import transformers
     cls = transformers.CLIPTextModelWithProjection if kind == "clip_sd3" else transformers.CLIPTextModel
-    m = cls.from_pretrained(model_dir, torch_dtype=torch.float32).to(DEV).eval()
+    shards = sorted(f for f in os.listdir(model_dir) if f.startswith("pytorch_model-") and f.endswith(".safetensors"))
+    if shards and not os.path.exists(os.path.join(model_dir, "model.safetensors")):
+        # LAION's bigG: safetensors shards under a .bin index.
+        cfg = transformers.CLIPTextConfig.from_pretrained(model_dir)
+        m = cls(cfg)
+        sd = {}
+        for f in shards:
+            sd.update(load_file(os.path.join(model_dir, f)))
+        missing, _ = m.load_state_dict(sd, strict=False)
+        assert not missing, missing
+        m = m.to(DEV, dtype or torch.float32).eval()
+    else:
+        m = cls.from_pretrained(model_dir, torch_dtype=dtype or torch.float32).to(DEV).eval()
     eos = m.config.vocab_size - 1 if m.config.eos_token_id == 2 else m.config.eos_token_id
     outs = []
     for p in prompts:
@@ -424,16 +480,22 @@ def ref_open_clip(path, tok, prompts):
     return outs
 
 
-def reference(ref, model, tok_path, prompts):
+BAND = ("gemma3", "qwen3vl_h3", "gemma4", "lingbot", "qwen25", "zimage", "flux2_qwen", "flux2_mistral",
+        "sana", "h3_8b", "clip_hidden", "clip_pooled", "clip_sd3")
+
+
+def reference(ref, model, tok_path, prompts, dtype=None):
     tok = Tokenizer.from_file(tok_path) if tok_path else None
-    if ref in ("gemma3", "lingbot", "qwen25", "zimage", "flux2_qwen", "flux2_mistral", "sana"):
-        return ref_decoder(ref, model, tok, prompts)
+    if ref in ("gemma3", "qwen3vl_h3", "gemma4", "lingbot", "qwen25", "zimage", "flux2_qwen", "flux2_mistral", "sana"):
+        return ref_decoder(ref, model, tok, prompts, dtype)
     if ref == "h3_8b":
-        return ref_h3_8b(model, tok, prompts)
+        return ref_h3_8b(model, tok, prompts, dtype)
+    if ref == "umt5":
+        return ref_umt5(model, tok, prompts)
     if ref in ("t5", "byt5", "byt5_glyph"):
         return ref_t5(model, tok, prompts, ref)
     if ref.startswith("clip"):
-        return ref_clip(model, tok_path, tok, prompts, ref)
+        return ref_clip(model, tok_path, tok, prompts, ref, dtype)
     if ref == "open_clip":
         return ref_open_clip(model, tok, prompts)
     raise ValueError(ref)
@@ -456,10 +518,22 @@ def compare(got, ref):
     den = np.linalg.norm(got, axis=1) * np.linalg.norm(ref, axis=1) + 1e-30
     cos = num / den
     rel = float(np.linalg.norm(got - ref) / (np.linalg.norm(ref) + 1e-30))
+    worst = np.argsort(cos)[:3]
     r.update(cos_min=float(cos.min()), cos_mean=float(cos.mean()), rel=rel,
-             max_abs=float(np.abs(got - ref).max()), ref_absmax=float(np.abs(ref).max()))
+             max_abs=float(np.abs(got - ref).max()), ref_absmax=float(np.abs(ref).max()),
+             worst_rows=[[int(i), round(float(cos[i]), 4)] for i in worst])
     r["ok"] = bool(r["cos_min"] > 0.995 and rel < 0.05)
     return r
+
+
+def judge(c, band):
+    """Within the bf16 band: no worse than 2x a bf16 run of the reference."""
+    if band is None or "rel" not in band or "rel" not in c:
+        return c["ok"]
+    c["band_rel"], c["band_cos_min"] = band["rel"], band["cos_min"]
+    within = c["rel"] <= max(2 * band["rel"], 0.02) and (1 - c["cos_min"]) <= max(2 * (1 - band["cos_min"]), 5e-3)
+    c["ok_band"] = bool(within)
+    return c["ok"] or within
 
 
 def main():
@@ -488,15 +562,34 @@ def main():
             t = time.time()
             refs = reference(ref, model, tok, PROMPTS)
             row["ref_s"] = round(time.time() - t, 1)
+            refs = [r.detach().cpu().numpy().astype(np.float64) if torch.is_tensor(r) else r for r in refs]
+            bands = [None] * len(refs)
+            if ref in BAND and os.environ.get("PARITY_BAND", "1") == "1":
+                import gc
+                gc.collect()
+                torch.cuda.empty_cache()
+                b16 = reference(ref, model, tok, PROMPTS, torch.bfloat16)
+                bands = [compare(b.detach().cpu().numpy().astype(np.float32), r) for b, r in zip(b16, refs)]
+                del b16
             res = []
             for i, (g1, g2, r) in enumerate(zip(single, batched, refs)):
+                if bands[i] is not None:
+                    print(f"   p{i} bf16-ref rel={bands[i].get('rel', -1):.4g} cos_min={bands[i].get('cos_min', -1):.4g} worst={bands[i].get('worst_rows')}", flush=True)
                 for mode, g in (("single", g1), ("batched", g2)):
                     c = compare(g, r)
+                    c["ok"] = judge(c, bands[i])
                     c.update(id=eid, prompt=i, mode=mode)
+                    ntap = {"gemma3": 49, "gemma4": 49, "flux2_qwen": 3, "flux2_mistral": 3}.get(ref)
+                    if ntap and g.shape == r.shape and g.size:
+                        hdim = g.shape[1] // ntap
+                        c["tap_rel"] = [round(float(np.linalg.norm(g[:, t*hdim:(t+1)*hdim] - r[:, t*hdim:(t+1)*hdim]) /
+                                                 (np.linalg.norm(r[:, t*hdim:(t+1)*hdim]) + 1e-30)), 4) for t in range(ntap)]
                     out.write(json.dumps(c) + "\n")
                     res.append(c)
                     print(f"   p{i} {mode:7s} " + " ".join(f"{k}={v:.4g}" if isinstance(v, float) else f"{k}={v}"
-                                                         for k, v in c.items() if k not in ("id", "prompt", "mode")), flush=True)
+                                                         for k, v in c.items() if k not in ("id", "prompt", "mode", "tap_rel")), flush=True)
+                    if "tap_rel" in c and mode == "single":
+                        print(f"      tap rel {c['tap_rel']}", flush=True)
             row["ok"] = all(c["ok"] for c in res)
             row["worst_cos"] = min(c.get("cos_min", -1) for c in res)
             row["worst_rel"] = max(c.get("rel", 9) for c in res)

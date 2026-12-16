@@ -145,7 +145,12 @@ impl Umt5Config {
                 .and_then(|x| x.as_f64())
                 .map(|x| x as f32)
                 .unwrap_or(d.eps),
-            relu_ff: v.get("feed_forward_proj").and_then(|x| x.as_str()) == Some("relu"),
+            // transformers' T5Config defaults to "relu" (t5-base, T5-11B
+            // ship no key); UMT5 / T5 v1.1 name "gated-gelu".
+            relu_ff: match v.get("feed_forward_proj").and_then(|x| x.as_str()) {
+                Some(p) => p == "relu",
+                None => v.get("model_type").and_then(|x| x.as_str()) == Some("t5"),
+            },
         })
     }
     fn inner(&self) -> usize {
@@ -1141,6 +1146,19 @@ pub fn load_tokenizer(path: &Path) -> Result<tokenizers::Tokenizer> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn t5_config_without_feed_forward_proj_is_relu() {
+        let base = Umt5Config::from_hf_json(r#"{"model_type":"t5","d_model":768,"num_layers":12}"#)
+            .unwrap();
+        assert!(base.relu_ff);
+        let v11 =
+            Umt5Config::from_hf_json(r#"{"model_type":"t5","feed_forward_proj":"gated-gelu"}"#)
+                .unwrap();
+        assert!(!v11.relu_ff);
+        let umt5 = Umt5Config::from_hf_json(r#"{"model_type":"umt5"}"#).unwrap();
+        assert!(!umt5.relu_ff);
+    }
+
     use super::*;
     use crate::backend::Cpu;
     use crate::weights::{HostData, HostTensor};

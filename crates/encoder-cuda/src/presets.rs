@@ -372,7 +372,8 @@ pub fn open_kind(
             };
             decoder(
                 cfg,
-                &["model", "model.language_model"],
+                // HunyuanVideo 1.5 ships the text tower unprefixed.
+                &["model", "model.language_model", ""],
                 template(&format!("{HUNYUAN_SYSTEM_MESSAGE}\n"), "", true),
             )?
         }

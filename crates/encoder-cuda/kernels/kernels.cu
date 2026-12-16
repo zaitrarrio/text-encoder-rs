@@ -169,7 +169,9 @@ extern "C" __global__ void transpose_heads(const __nv_bfloat16* x, __nv_bfloat16
     y[idx] = x[(((size_t)b * seq + pos) * kv_heads + kvh) * hd + d];
 }
 
-// ctx_t [batch, heads, hd, seq] -> y [batch, seq, heads, hd]
+// ctx_t [batch, heads, seq, hd] -> y [batch, seq, heads, hd]. The P·V GEMM
+// computes (P V)^T column-major (m = hd, ldc = hd), which is P V row-major:
+// [seq, hd] per (batch, head).
 extern "C" __global__ void transpose_ctx(const __nv_bfloat16* x, __nv_bfloat16* y,
                                          int batch, int seq, int heads, int hd) {
     int idx = blockIdx.x * blockDim.x + threadIdx.x;
@@ -179,7 +181,7 @@ extern "C" __global__ void transpose_ctx(const __nv_bfloat16* x, __nv_bfloat16* 
     int h = (idx / hd) % heads;
     int pos = (idx / (hd * heads)) % seq;
     int b = idx / (hd * heads * seq);
-    y[idx] = x[(((size_t)b * heads + h) * hd + d) * seq + pos];
+    y[idx] = x[(((size_t)b * heads + h) * seq + pos) * hd + d];
 }
 
 // In-place softmax over score rows [batch*heads*seq, seq], applying the

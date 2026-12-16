@@ -408,7 +408,7 @@ impl Backend for CudaBackend {
             &mut scores, &lens_dev, &bias_dev, &buckets_dev, &has_bias,
             &b_i, &s_i, &h_i, &causal_i, &p.scale, &p.softcap)?;
 
-        // ctx_t = V^T @ P^T per (batch, head): [hd, seq] row-major.
+        // ctx_t = (P V)^T column-major per (batch, head) = P V row-major [seq, hd].
         let mut ctx_t = self
             .stream
             .alloc_zeros::<bf16>(bh * hd * seq)
