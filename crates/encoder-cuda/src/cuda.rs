@@ -37,6 +37,32 @@ pub struct CudaBackend {
 unsafe impl Send for CudaBackend {}
 unsafe impl Sync for CudaBackend {}
 
+/// Where NVRTC finds `cuda_bf16.h` when no cubin fits: the directories
+/// in `NVRTC_INCLUDE_DIRS` (`:`-separated), then `$CUDA_HOME/include` and
+/// `/usr/local/cuda/include` when they hold the header. A runtime-only
+/// image (no toolkit headers) points the first at e.g. pip's
+/// `nvidia/cuda_runtime/include`.
+fn nvrtc_include_paths() -> Vec<String> {
+    let mut dirs: Vec<String> = std::env::var("NVRTC_INCLUDE_DIRS")
+        .map(|v| {
+            v.split(':')
+                .filter(|d| !d.is_empty())
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_default();
+    let home = std::env::var("CUDA_HOME").map(|h| format!("{h}/include"));
+    for d in home
+        .into_iter()
+        .chain(["/usr/local/cuda/include".to_string()])
+    {
+        if std::path::Path::new(&d).join("cuda_bf16.h").is_file() && !dirs.contains(&d) {
+            dirs.push(d);
+        }
+    }
+    dirs
+}
+
 impl CudaBackend {
     pub fn new(device_index: usize) -> Result<Self> {
         let ctx = CudaContext::new(device_index).map_err(cerr("context"))?;
@@ -63,6 +89,7 @@ impl CudaBackend {
             prec_div: Some(true),
             prec_sqrt: Some(true),
             fmad: Some(true),
+            include_paths: nvrtc_include_paths(),
             ..Default::default()
         };
         // AOT first: the image ships cubins for known SMs (built by

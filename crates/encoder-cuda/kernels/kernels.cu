@@ -1,5 +1,4 @@
 #include <cuda_bf16.h>
-#include <math.h>
 
 __device__ __forceinline__ float bf2f(__nv_bfloat16 v) { return __bfloat162float(v); }
 __device__ __forceinline__ __nv_bfloat16 f2bf(float v) { return __float2bfloat16(v); }
