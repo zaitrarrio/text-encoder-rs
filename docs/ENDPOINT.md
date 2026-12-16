@@ -132,7 +132,36 @@ paths from the id (`route(encoder_id, action)`).
   The Rust client is plain-HTTP (std-only); the Python client speaks
   HTTPS to the public hostname.
 
-## Going live checklist
+## How it is deployed (2026-12-16)
+
+- **Gateway.** The Worker `text-encoding-gateway` (`deploy/cloudflare/`, a custom domain on the `gia.sh` zone) routes `/v1/{id}/…` to the id's origin.
+  - Secrets: `AUTH_TOKEN` (callers), `RUNPOD_API_KEY` (swapped in for `*.api.runpod.ai` origins) and `WEIGHTS_TOKEN` (workers).
+  - Check-ins and per-id health are answered by the gateway itself and never wake a GPU.
+- **Workers.** Six scale-to-zero RunPod load-balancing endpoints, one per worker of `deploy/runpod/catalog.json`. Each runs the CUDA image with `ENCODER_IDS` (every id of its group) at 0 to 1 worker, idle 120 s.
+  - Ids share workers because the RunPod account's worker quota is 10 across every endpoint.
+  - `deploy/runpod/serverless.py` creates the endpoints and prints the `ORIGIN_*` lines for `wrangler.toml`.
+
+  | worker | ids | weights | GPU pools |
+  |---|---|---|---|
+  | te-small | t5-base, byt5 ×2, CLIP-L ×3, CLIP bigG, CLIP-H/14 DFN5B, Gemma 2 2B | 27 GB | 24–32 GB |
+  | te-t5 | UMT5-XXL, T5 v1.1 XXL | 42 GB (f32 files) | 48 GB |
+  | te-qwen4b | Z-Image, FLUX.2 klein 4B, Lingbot, H3 recovered 8B | 36 GB | 48 / 80 GB |
+  | te-qwen7b | Qwen2.5-VL 7B ×2, Qwen3 8B | 47 GB | 80 GB |
+  | te-gemma | Gemma 4, Gemma 3 12B | 73 GB | 80 GB |
+  | te-xl | Qwen3-VL 32B, Mistral Small 3.1 24B | 115 GB | 141 GB |
+
+- **Weights.** A worker reads nothing from a volume.
+  1. At boot the entrypoint fetches `/_weights/plan/<worker>` from the gateway.
+  2. weights-rs pulls each listed `/_weights/obj/<R2 key>`: R2 `fv-weights` through the Worker's binding, only catalog keys, Range GETs, with `x-weights-token`.
+  3. Files land in `/models/<naming::dir_name(id)>/`, SHA-256-checked where the catalog has a hash.
+
+  The Hugging Face sources are staged add-only in `fv-weights/weights/text-encoders/20261216/<slug>/`, each with a `sha256.txt` (hashes checked against the Hub's while streaming). The rest come from the engines' existing trees.
+- **Cold start.** A cold worker fetches its whole group's weights, then loads every id. Expect minutes, not seconds. While a worker starts, the gateway retries for `COLD_START_S` (90 s), then answers 503 with `Retry-After: 15`, and callers retry.
+- **Limits.**
+  - RunPod's load balancer caps a request or response at 30 MB. The Gemma ids return 49 stacked states (~376 KB a token), so prompts over ~75 tokens cannot come back through it.
+  - T5-11B (`t5-11b/cosmos@v1`) has no staged weights and is not deployed: it answers 501.
+
+## Going live checklist (historical)
 
 0. Publish images: dispatch `.github/workflows/publish-images.yml`
    so `ghcr.io/zaitrarrio/text-encoder-rs:cuda` exists. One image for

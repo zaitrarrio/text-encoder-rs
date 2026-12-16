@@ -72,7 +72,7 @@ the device, falling back to NVRTC for unknown SMs. No per-cap tags.
 ## Weights and artifacts
 
 Weights are **not baked into any image** (~11 GB for UMT5-XXL bf16).
-Provide them one of two ways:
+Provide them one of three ways:
 
 1. Mount a volume at `MODEL_DIR` (default `/models`; `TPU_ARTIFACT_DIR`,
    default `/artifacts`, on TPU) containing safetensors + tokenizer
@@ -80,6 +80,13 @@ Provide them one of two ways:
 2. Set `MODEL_URL` to a `.tar`/`.tar.gz` URL; the entrypoint
    (`deploy/entrypoint.sh`) downloads and extracts it on first start if
    the directory is empty. `MODEL_URL_SHA256` optionally verifies it.
+3. Set `WEIGHTS_PLAN_URL` and `WEIGHTS_TOKEN`. The entrypoint reads a
+   weights-rs plan from the gateway (`/_weights/plan/<worker | id>`) and
+   fetches it into `MODEL_DIR` from R2 (ranged, parallel, resumable,
+   SHA-256-checked). This is how the RunPod workers get their weights
+   (`docs/ENDPOINT.md`, "How it is deployed"). With `ENCODER_IDS`, one
+   server loads several encoders, each from
+   `MODEL_DIR/<naming::dir_name(id)>/`.
 
 Size disks for image + weights + headroom: 40 GB is the default in the
 deploy scripts.
