@@ -103,13 +103,23 @@ RUN apt-get update \
  && chown encoder:encoder /models
 COPY --from=builder /usr/local/bin/text-encoder-server /usr/local/bin/text-encoder-server
 COPY --from=builder /usr/local/share/text-encoder/kernels /usr/local/share/text-encoder/kernels
+# weights-rs: the entrypoint's WEIGHTS_PLAN_URL fetch (static binary).
+ARG WEIGHTS_VERSION=v0.4.0
+ARG WEIGHTS_SHA256=e8fb430539017a4503757de58ce04732d0ab9f64bd8f002a9cf31e44c1101cc4
+RUN curl -fsSL -o /usr/local/bin/weights \
+      "https://github.com/zaitrarrio/weights-rs/releases/download/${WEIGHTS_VERSION}/weights-x86_64-linux" \
+ && echo "${WEIGHTS_SHA256}  /usr/local/bin/weights" | sha256sum -c - \
+ && chmod +x /usr/local/bin/weights
 COPY deploy/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh
 USER encoder
 # Weights are NOT baked in (~11 GB for UMT5-XXL bf16). Mount a volume at
 # /models containing the safetensors + tokenizer, or set MODEL_URL to a
 # tarball URL and the entrypoint downloads it on first start.
+# PORT_HEALTH / HEALTH_CHECK_PATH: RunPod load-balancing endpoints probe
+# GET /ping on PORT_HEALTH (the server answers it on PORT).
 ENV PORT=8790 \
+    PORT_HEALTH=8790 \
     BACKEND=cuda \
     DEVICE=cuda \
     DTYPE=bf16 \
