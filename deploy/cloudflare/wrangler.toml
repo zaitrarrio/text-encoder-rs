@@ -16,6 +16,11 @@ routes = [
 binding = "WEIGHTS"
 bucket_name = "fv-weights"
 
+# The applied placement and the admin's settings (deploy/cloudflare/admin.js).
+[[kv_namespaces]]
+binding = "PLACEMENT"
+id = "a2583ccc54174d568004569e1993b1c3"
+
 [vars]
 # One origin per encoder id, named by rule (encoder_core::naming::origin_var):
 # ORIGIN_ + the id upper-cased with / . - @ as _. An unset origin answers 501.
@@ -23,6 +28,10 @@ bucket_name = "fv-weights"
 # *.api.runpod.ai origins), WEIGHTS_TOKEN (workers fetching /_weights/*).
 # deploy/runpod/serverless.py prints the ORIGIN_* lines of its endpoints.
 COLD_START_S = "90"
+# The image /admin's apply puts on the endpoints (publish-images.yml builds
+# it; cuda-<commit> tags are immutable). Secret ADMIN_TOKEN guards /admin/api.
+WORKER_IMAGE = "ghcr.io/zaitrarrio/text-encoder-rs:cuda-d780c198ac37c47d93d5df8b344d3138223e8bc5"
+# Before the first apply from /admin, ids route by these vars.
 # RunPod load-balancing endpoints (deploy/runpod/serverless.py, 2026-12-16).
 ORIGIN_T5_BASE_STABLE_AUDIO_V1 = "https://1hfkv09e7dm7ki.api.runpod.ai"  # te-small
 ORIGIN_BYT5_SMALL_DEFAULT_V1 = "https://1hfkv09e7dm7ki.api.runpod.ai"  # te-small

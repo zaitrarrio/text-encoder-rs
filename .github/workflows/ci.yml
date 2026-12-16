@@ -92,4 +92,4 @@ jobs:
         with:
           node-version: 22
       - name: Gateway tests
-        run: node --test deploy/cloudflare/gateway.test.mjs
+        run: node --test deploy/cloudflare/*.test.mjs deploy/placement/*.test.mjs

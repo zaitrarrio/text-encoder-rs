@@ -132,7 +132,8 @@
      "size": 16837459,
      "dest": "tokenizer.json"
     }
-   ]
+   ],
+   "gpu_bytes": 11361820672
   },
   "t5-v1.1-xxl/default@v1": {
    "bytes": 19050659878,
@@ -180,7 +181,8 @@
      "dest": "tokenizer.json",
      "sha256": "d2acde0d8d71dd30a711834b07781b9c89feaac33fd332f60507699282740066"
     }
-   ]
+   ],
+   "gpu_bytes": 9524621312
   },
   "t5-base/stable-audio@v1": {
    "bytes": 893036951,
@@ -209,7 +211,8 @@
      "dest": "tokenizer.json",
      "sha256": "d2acde0d8d71dd30a711834b07781b9c89feaac33fd332f60507699282740066"
     }
-   ]
+   ],
+   "gpu_bytes": 219257088
   },
   "gemma-4-12b/ltx2.5@v1": {
    "bytes": 23951722644,
@@ -256,7 +259,8 @@
      "size": 32169626,
      "dest": "tokenizer.json"
     }
-   ]
+   ],
+   "gpu_bytes": 23814700640
   },
   "gemma-3-12b/ltx2@v1": {
    "bytes": 48782829200,
@@ -333,7 +337,8 @@
      "size": 33384568,
      "dest": "tokenizer.json"
     }
-   ]
+   ],
+   "gpu_bytes": 23532068352
   },
   "gemma-2-2b/sana@v1": {
    "bytes": 5263080101,
@@ -364,7 +369,8 @@
      "size": 34362873,
      "dest": "tokenizer.json"
     }
-   ]
+   ],
+   "gpu_bytes": 5228683776
   },
   "qwen3-vl-32b/h3@v1": {
    "bytes": 66721946749,
@@ -455,7 +461,8 @@
      "size": 7032403,
      "dest": "tokenizer.json"
     }
-   ]
+   ],
+   "gpu_bytes": 50315668480
   },
   "qwen3-vl-8b/h3-recovered@v1": {
    "bytes": 10635859619,
@@ -491,7 +498,8 @@
      "dest": "tokenizer.json",
      "sha256": "a5d85b6dcc535e6b93115a9ef287e6132fdbf30270da6218194ba742261173c7"
     }
-   ]
+   ],
+   "gpu_bytes": 10567438336
   },
   "qwen3-vl-4b/lingbot@v1": {
    "bytes": 8882753252,
@@ -522,7 +530,8 @@
      "size": 7032403,
      "dest": "tokenizer.json"
     }
-   ]
+   ],
+   "gpu_bytes": 8044936192
   },
   "qwen2.5-vl-7b/hunyuan1.5@v1": {
    "bytes": 14152698327,
@@ -559,7 +568,8 @@
      "size": 11421896,
      "dest": "tokenizer.json"
     }
-   ]
+   ],
+   "gpu_bytes": 14141238272
   },
   "qwen2.5-vl-7b/kandinsky5@v1": {
    "bytes": 16591447579,
@@ -613,7 +623,8 @@
      "dest": "tokenizer.json",
      "sha256": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539"
     }
-   ]
+   ],
+   "gpu_bytes": 13209007104
   },
   "qwen3-4b/z-image@v1": {
    "bytes": 8056405380,
@@ -654,7 +665,8 @@
      "dest": "tokenizer.json",
      "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
     }
-   ]
+   ],
+   "gpu_bytes": 7641212928
   },
   "qwen3-4b/flux2-klein@v1": {
    "bytes": 8056406182,
@@ -689,7 +701,8 @@
      "dest": "tokenizer.json",
      "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
     }
-   ]
+   ],
+   "gpu_bytes": 6228181504
   },
   "qwen3-8b/flux2-klein@v1": {
    "bytes": 16392940158,
@@ -743,7 +756,8 @@
      "dest": "tokenizer.json",
      "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
     }
-   ]
+   ],
+   "gpu_bytes": 11663775232
   },
   "mistral-small-3.1-24b/flux2-dev@v1": {
    "bytes": 48039879774,
@@ -826,7 +840,8 @@
      "dest": "tokenizer.json",
      "sha256": "b76085f9923309d873994d444989f7eb6ec074b06f25b58f1e8d7b7741070949"
     }
-   ]
+   ],
+   "gpu_bytes": 34687518720
   },
   "byt5-small/default@v1": {
    "bytes": 870644021,
@@ -849,7 +864,8 @@
      "dest": "model.safetensors",
      "sha256": "aa1ce00ffb0fe8912dfe32c11ba235b87511604298b605ef95314668a02f2bbf"
     }
-   ]
+   ],
+   "gpu_bytes": 435314944
   },
   "byt5-small/glyph@v1": {
    "bytes": 877273910,
@@ -870,7 +886,8 @@
      "size": 877273128,
      "dest": "model.safetensors"
     }
-   ]
+   ],
+   "gpu_bytes": 438629888
   },
   "clip-vit-l-14/default@v1": {
    "bytes": 1712769102,
@@ -899,7 +916,8 @@
      "dest": "tokenizer.json",
      "sha256": "a83e0809aa4c3af7208b2df632a7a69668c6d48775b3c3fe4e1b1199d1f8b8f4"
     }
-   ]
+   ],
+   "gpu_bytes": 246121114
   },
   "clip-vit-l-14/pooled@v1": {
    "bytes": 1712769102,
@@ -928,7 +946,8 @@
      "dest": "tokenizer.json",
      "sha256": "a83e0809aa4c3af7208b2df632a7a69668c6d48775b3c3fe4e1b1199d1f8b8f4"
     }
-   ]
+   ],
+   "gpu_bytes": 246121114
   },
   "clip-vit-l-14/sd3@v1": {
    "bytes": 1712769102,
@@ -957,7 +976,8 @@
      "dest": "tokenizer.json",
      "sha256": "a83e0809aa4c3af7208b2df632a7a69668c6d48775b3c3fe4e1b1199d1f8b8f4"
     }
-   ]
+   ],
+   "gpu_bytes": 246121114
   },
   "clip-vit-bigg-14/sd3@v1": {
    "bytes": 10160659578,
@@ -992,7 +1012,8 @@
      "dest": "tokenizer.json",
      "sha256": "b556ac8c99757ffb677208af34bc8c6721572114111a6e0aaf5fa69ff0b8d842"
     }
-   ]
+   ],
+   "gpu_bytes": 1386043034
   },
   "clip-vit-h-14-dfn5b/mmaudio@v1": {
    "bytes": 3949163617,
@@ -1013,7 +1034,8 @@
      "size": 2224053,
      "dest": "tokenizer.json"
     }
-   ]
+   ],
+   "gpu_bytes": 705968128
   }
  }
 }

@@ -7,8 +7,10 @@
 // Legacy paths (/{alias}/v1/..., ids before the convention) are rewritten
 // to the current id.
 //
-// Each id is its own deployment. Its origin is the Worker var named by
-// rule: ORIGIN_ + the id upper-cased with / . - @ as _ (origin_var below;
+// An id's origin is its endpoint in the applied placement (KV PLACEMENT,
+// set from /admin: deploy/cloudflare/admin.js, deploy/placement/policy.js);
+// before any placement was applied, the Worker var named by rule: ORIGIN_ +
+// the id upper-cased with / . - @ as _ (origin_var below;
 // ORIGIN_QWEN2_5_VL_7B_KANDINSKY5_V1). The origin gets the canonical path
 // unchanged.
 //
@@ -28,6 +30,7 @@
 // <WEIGHTS_TOKEN>` (Worker secret); only keys in the catalog are served.
 
 import catalog from "../runpod/catalog.json" with { type: "json" };
+import { admin, originFor } from "./admin.js";
 
 const CATALOG_KEYS = new Set(
   Object.values(catalog.encoders).flatMap((e) => e.files.map((f) => f.key)),
@@ -245,6 +248,9 @@ export default {
     if (url.pathname === "/" || url.pathname === "/health") {
       return json({ status: "ok", service: "text-encoding", encoders: listing() });
     }
+    if (url.pathname === "/admin" || url.pathname.startsWith("/admin/")) {
+      return admin(request, env, url, { catalog, registry: REGISTRY, gateway: url.origin });
+    }
     if (url.pathname.startsWith("/_weights/")) {
       return weights(request, env, url);
     }
@@ -259,7 +265,7 @@ export default {
     if (!["encode", "prefetch", "checkin", "health"].includes(action)) {
       return json({ error: `unknown action ${action}` }, 404);
     }
-    const origin = env[originVar(id)];
+    const origin = await originFor(env, id, originVar);
     if (action === "health") {
       return json({ status: origin ? "ok" : "not_deployed", encoder_id: id, deployed: !!origin });
     }

@@ -27,6 +27,24 @@ pub mod weights;
 pub mod cuda;
 
 pub use backend::{Backend, Cpu};
+
+/// Free and total bytes of CUDA device `index` (`cuMemGetInfo`); `None`
+/// without the `cuda` feature or a usable device.
+pub fn device_memory(index: usize) -> Option<(u64, u64)> {
+    #[cfg(feature = "cuda")]
+    {
+        let ctx = cudarc::driver::CudaContext::new(index).ok()?;
+        ctx.bind_to_thread().ok()?;
+        let (free, total) = cudarc::driver::result::mem_get_info().ok()?;
+        Some((free as u64, total as u64))
+    }
+    #[cfg(not(feature = "cuda"))]
+    {
+        let _ = index;
+        None
+    }
+}
+
 pub use models::{
     bucket, clean_prompt, EncoderKind, GemmaConfig, GemmaModel, QwenConfig, QwenModel, TextEncoder,
     TokenizeKind, Umt5Config, Umt5Model, UMT5_MAX_TOKENS,

@@ -43,6 +43,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+mod residency;
+
+/// An ENCODER_IDS worker's residency, for `GET /v1/residency`.
+static RESIDENCY: std::sync::OnceLock<Arc<residency::Residency>> = std::sync::OnceLock::new();
+
 /// `ENCODER_ID`, legacy ids mapped to the current ones.
 #[allow(dead_code)]
 fn encoder_id_env(default: &str) -> String {
@@ -111,6 +116,184 @@ fn open_cuda(
     })
 }
 
+/// `ENCODER_IDS=a,b,…`: one worker serving several encoders, each from
+/// `MODEL_DIR/<naming::dir_name(id)>/` with its tokenizer.json (and
+/// config.json) beside the weights, through a `Residency`:
+///
+/// - `ENCODER_PRELOAD`: `all` (default), `none` or a list; loaded at boot,
+///   in order, while they fit (the listener binds after them). The rest
+///   load on their first request, evicting the least recently used.
+/// - `ENCODER_GPU_GB=id=GB,…`: each id's device bytes (the placement's
+///   estimate); otherwise the weights' size on disk, until measured.
+/// - `GPU_BUDGET_GB`: what the resident encoders may take (default: 92 %
+///   of the device less 1.5 GB for the context and activations).
+/// - `ENCODER_PIN=a,…`: never evicted.
+/// - `WEIGHTS_PLAN_BASE` (+ `WEIGHTS_TOKEN`): an id's weights are fetched
+///   from `<base><id>` with weights-rs before its first load (files already
+///   at their size are kept).
+#[cfg(feature = "encoder")]
+fn multi_encoder(
+    ids: &str,
+    model_dir: PathBuf,
+    device: encoder_cuda::DeviceKind,
+    bf16: bool,
+) -> Result<Vec<Arc<dyn Encoder>>> {
+    let mut presets = Vec::new();
+    for id in ids.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        let id = naming::canonical(id).to_string();
+        let p = encoder_cuda::PRESETS
+            .iter()
+            .find(|p| p.id == id)
+            .ok_or_else(|| Error::Msg(format!("ENCODER_IDS: unknown id {id}")))?;
+        presets.push(*p);
+    }
+    let order: Vec<String> = presets.iter().map(|p| p.id.to_string()).collect();
+    let list = |key: &str| -> Vec<String> {
+        env_or(key, "")
+            .split(',')
+            .map(|s| naming::canonical(s.trim()).to_string())
+            .filter(|s| !s.is_empty())
+            .collect()
+    };
+    let estimates = residency::parse_estimates(&env_or("ENCODER_GPU_GB", ""))?;
+    let cuda_index = match device {
+        encoder_cuda::DeviceKind::Cuda(i) => Some(i),
+        encoder_cuda::DeviceKind::Cpu => None,
+    };
+    let total = cuda_index
+        .and_then(encoder_cuda::device_memory)
+        .map(|(_, t)| t);
+    let budget = match std::env::var("GPU_BUDGET_GB") {
+        Ok(gb) => {
+            (gb.parse::<f64>()
+                .map_err(|_| Error::Msg(format!("GPU_BUDGET_GB {gb:?}")))?
+                * 1e9) as u64
+        }
+        Err(_) => total.map_or(u64::MAX, |t| {
+            ((t as f64 * 0.92) as u64).saturating_sub(1_500_000_000)
+        }),
+    };
+    let kinds: HashMap<String, &'static str> =
+        presets.iter().map(|p| (p.id.to_string(), p.kind)).collect();
+    let open_dir = model_dir.clone();
+    let res = residency::Residency::new(
+        order.clone(),
+        &estimates,
+        &list("ENCODER_PIN"),
+        budget,
+        total,
+        Box::new(move |id: &str| {
+            let dir = open_dir.join(naming::dir_name(id));
+            let kind = kinds
+                .get(id)
+                .ok_or_else(|| Error::UnknownEncoder(id.to_string()))?;
+            open_cuda(
+                id,
+                kind,
+                &dir,
+                &dir.join("tokenizer.json"),
+                None,
+                device,
+                bf16,
+            )
+        }),
+        Box::new(move |id: &str| fetch_weights(id, &model_dir.join(naming::dir_name(id)))),
+        Box::new(move || {
+            cuda_index
+                .and_then(encoder_cuda::device_memory)
+                .map(|(f, _)| f)
+        }),
+    );
+    let preload = match env_or("ENCODER_PRELOAD", "all").as_str() {
+        "all" => order.clone(),
+        "none" => Vec::new(),
+        _ => list("ENCODER_PRELOAD"),
+    };
+    println!(
+        "residency: {} encoders, budget {}, preloading {}",
+        order.len(),
+        if budget == u64::MAX {
+            "unlimited".to_string()
+        } else {
+            format!("{:.1} GB", budget as f64 / 1e9)
+        },
+        preload.len()
+    );
+    for (id, why) in res.preload(&preload) {
+        println!("residency: {id} not preloaded: {why}");
+    }
+    let _ = RESIDENCY.set(res.clone());
+    Ok(presets
+        .iter()
+        .map(|p| {
+            Arc::new(residency::Lazy::new(p.id, p.dim, p.max_tokens, res.clone()))
+                as Arc<dyn Encoder>
+        })
+        .collect())
+}
+
+/// Make an id's weights local: with `WEIGHTS_PLAN_BASE` set, its plan is
+/// fetched (once per process) and handed to weights-rs; returns the bytes
+/// of its safetensors files in `dir`.
+#[cfg(feature = "encoder")]
+fn fetch_weights(id: &str, dir: &std::path::Path) -> Result<Option<u64>> {
+    use std::process::Command;
+    static FETCHED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let base = env_or("WEIGHTS_PLAN_BASE", "");
+    let done = FETCHED
+        .lock()
+        .map(|f| f.iter().any(|d| d == id))
+        .unwrap_or(false);
+    if !base.is_empty() && !done {
+        let token = std::env::var("WEIGHTS_TOKEN")
+            .map_err(|_| Error::Msg("WEIGHTS_PLAN_BASE needs WEIGHTS_TOKEN".into()))?;
+        std::fs::create_dir_all(dir)?;
+        let plan = std::env::temp_dir().join(format!("plan-{}", naming::dir_name(id)));
+        let header = format!("x-weights-token: {token}");
+        let run = |cmd: &mut Command, what: &str| -> Result<()> {
+            let status = cmd.status()?;
+            if status.success() {
+                Ok(())
+            } else {
+                Err(Error::Msg(format!("{what} for {id} failed: {status}")))
+            }
+        };
+        run(
+            Command::new("curl")
+                .args(["-fsS", "--retry", "5", "--retry-all-errors", "-H"])
+                .arg(&header)
+                .arg("-o")
+                .arg(&plan)
+                .arg(format!("{base}{id}")),
+            "the weights plan",
+        )?;
+        run(
+            Command::new("weights")
+                .args(["-j", &env_or("WEIGHTS_JOBS", "32"), "-H"])
+                .arg(&header)
+                .arg("plan")
+                .arg(&plan)
+                .arg("--root")
+                .arg(dir),
+            "weights-rs",
+        )?;
+        let _ = std::fs::remove_file(&plan);
+        if let Ok(mut f) = FETCHED.lock() {
+            f.push(id.to_string());
+        }
+    }
+    let bytes: u64 = std::fs::read_dir(dir)
+        .map(|rd| {
+            rd.filter_map(|e| e.ok())
+                .filter(|e| e.path().extension().is_some_and(|x| x == "safetensors"))
+                .filter_map(|e| e.metadata().ok())
+                .map(|m| m.len())
+                .sum()
+        })
+        .unwrap_or(0);
+    Ok((bytes > 0).then_some(bytes))
+}
+
 fn build_encoders(backend: &str) -> Result<Vec<Arc<dyn Encoder>>> {
     match backend {
         "mock" => {
@@ -170,33 +353,11 @@ fn build_encoders(backend: &str) -> Result<Vec<Arc<dyn Encoder>>> {
                     if backend == "cpu" { "cpu" } else { "cuda" },
                 ))?;
                 let bf16 = env_or("DTYPE", "bf16") == "bf16";
-                // ENCODER_IDS=a,b,…: one worker serving several encoders,
-                // each from MODEL_DIR/<naming::dir_name(id)>/ with its
-                // tokenizer.json (and config.json) beside the weights.
+                // ENCODER_IDS=a,b,…: one worker serving several encoders
+                // (multi_encoder).
                 let ids = env_or("ENCODER_IDS", "");
                 if !ids.trim().is_empty() {
-                    let mut out = Vec::new();
-                    for id in ids.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-                        let id = naming::canonical(id).to_string();
-                        let kind = encoder_cuda::PRESETS
-                            .iter()
-                            .find(|p| p.id == id)
-                            .map(|p| p.kind)
-                            .ok_or_else(|| Error::Msg(format!("ENCODER_IDS: unknown id {id}")))?;
-                        let dir = model_dir.join(naming::dir_name(&id));
-                        let started = std::time::Instant::now();
-                        out.push(open_cuda(
-                            &id,
-                            kind,
-                            &dir,
-                            &dir.join("tokenizer.json"),
-                            None,
-                            device,
-                            bf16,
-                        )?);
-                        println!("loaded {id} in {:.1} s", started.elapsed().as_secs_f64());
-                    }
-                    return Ok(out);
+                    return multi_encoder(&ids, model_dir, device, bf16);
                 }
                 let tokenizer = PathBuf::from(env_or(
                     "TOKENIZER_PATH",
@@ -413,6 +574,14 @@ fn handle(app: &App, stream: TcpStream) -> Result<()> {
                 ),
             )
         }
+        ("GET", "/v1/residency") => match RESIDENCY.get() {
+            Some(r) => send_json(&mut writer, 200, &r.status_json()),
+            None => send_json(
+                &mut writer,
+                404,
+                "{\"error\":\"not a multi-encoder worker\"}",
+            ),
+        },
         ("GET", "/metrics") => {
             let mut body = app.service.metrics().to_json();
             body.insert_str(
