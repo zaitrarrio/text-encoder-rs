@@ -1,0 +1,1019 @@
+{
+ "bucket": "fv-weights",
+ "workers": {
+  "te-small": {
+   "ids": [
+    "t5-base/stable-audio@v1",
+    "byt5-small/default@v1",
+    "byt5-small/glyph@v1",
+    "clip-vit-l-14/default@v1",
+    "clip-vit-l-14/pooled@v1",
+    "clip-vit-l-14/sd3@v1",
+    "clip-vit-bigg-14/sd3@v1",
+    "clip-vit-h-14-dfn5b/mmaudio@v1",
+    "gemma-2-2b/sana@v1"
+   ],
+   "gpu_pools": [
+    "ADA_24",
+    "AMPERE_24",
+    "ADA_32_PRO"
+   ],
+   "bytes": 27152165484,
+   "disk_gb": 49
+  },
+  "te-t5": {
+   "ids": [
+    "umt5-xxl/wan@v1",
+    "t5-v1.1-xxl/default@v1"
+   ],
+   "gpu_pools": [
+    "AMPERE_48",
+    "ADA_48_PRO"
+   ],
+   "bytes": 41791169935,
+   "disk_gb": 65
+  },
+  "te-qwen4b": {
+   "ids": [
+    "qwen3-4b/z-image@v1",
+    "qwen3-4b/flux2-klein@v1",
+    "qwen3-vl-4b/lingbot@v1",
+    "qwen3-vl-8b/h3-recovered@v1"
+   ],
+   "gpu_pools": [
+    "AMPERE_48",
+    "ADA_48_PRO",
+    "ADA_80_PRO",
+    "AMPERE_80"
+   ],
+   "bytes": 35631424433,
+   "disk_gb": 59
+  },
+  "te-qwen7b": {
+   "ids": [
+    "qwen2.5-vl-7b/hunyuan1.5@v1",
+    "qwen2.5-vl-7b/kandinsky5@v1",
+    "qwen3-8b/flux2-klein@v1"
+   ],
+   "gpu_pools": [
+    "ADA_80_PRO",
+    "AMPERE_80"
+   ],
+   "bytes": 47137086064,
+   "disk_gb": 71
+  },
+  "te-gemma": {
+   "ids": [
+    "gemma-4-12b/ltx2.5@v1",
+    "gemma-3-12b/ltx2@v1"
+   ],
+   "gpu_pools": [
+    "ADA_80_PRO",
+    "AMPERE_80"
+   ],
+   "bytes": 72734551844,
+   "disk_gb": 100
+  },
+  "te-xl": {
+   "ids": [
+    "qwen3-vl-32b/h3@v1",
+    "mistral-small-3.1-24b/flux2-dev@v1"
+   ],
+   "gpu_pools": [
+    "HOPPER_141"
+   ],
+   "bytes": 114761826523,
+   "disk_gb": 146
+  }
+ },
+ "encoders": {
+  "umt5-xxl/wan@v1": {
+   "bytes": 22740510057,
+   "disk_gb": 40,
+   "gpu_pools": [
+    "ADA_24",
+    "AMPERE_24",
+    "ADA_32_PRO",
+    "AMPERE_48"
+   ],
+   "files": [
+    {
+     "key": "weights/wan21-t2v-1.3b/0fad780a534b6463e45facd96134c9f345acfa5b/text_encoder/config.json",
+     "size": 854,
+     "dest": "config.json"
+    },
+    {
+     "key": "weights/wan21-t2v-1.3b/0fad780a534b6463e45facd96134c9f345acfa5b/text_encoder/model-00001-of-00005.safetensors",
+     "size": 4972389712,
+     "dest": "model-00001-of-00005.safetensors"
+    },
+    {
+     "key": "weights/wan21-t2v-1.3b/0fad780a534b6463e45facd96134c9f345acfa5b/text_encoder/model-00002-of-00005.safetensors",
+     "size": 4899225672,
+     "dest": "model-00002-of-00005.safetensors"
+    },
+    {
+     "key": "weights/wan21-t2v-1.3b/0fad780a534b6463e45facd96134c9f345acfa5b/text_encoder/model-00003-of-00005.safetensors",
+     "size": 4966309504,
+     "dest": "model-00003-of-00005.safetensors"
+    },
+    {
+     "key": "weights/wan21-t2v-1.3b/0fad780a534b6463e45facd96134c9f345acfa5b/text_encoder/model-00004-of-00005.safetensors",
+     "size": 4999880704,
+     "dest": "model-00004-of-00005.safetensors"
+    },
+    {
+     "key": "weights/wan21-t2v-1.3b/0fad780a534b6463e45facd96134c9f345acfa5b/text_encoder/model-00005-of-00005.safetensors",
+     "size": 2885866152,
+     "dest": "model-00005-of-00005.safetensors"
+    },
+    {
+     "key": "weights/wan21-t2v-1.3b/0fad780a534b6463e45facd96134c9f345acfa5b/tokenizer/tokenizer.json",
+     "size": 16837459,
+     "dest": "tokenizer.json"
+    }
+   ]
+  },
+  "t5-v1.1-xxl/default@v1": {
+   "bytes": 19050659878,
+   "disk_gb": 35,
+   "gpu_pools": [
+    "AMPERE_48",
+    "ADA_48_PRO",
+    "ADA_80_PRO",
+    "AMPERE_80"
+   ],
+   "files": [
+    {
+     "key": "weights/text-encoders/20261216/ltx-video/text_encoder/config.json",
+     "size": 781,
+     "dest": "config.json",
+     "sha256": "e8425c7fb4b09361c160eba83f89f3b3186d69bb189a8d67ad6bee8a160479a0"
+    },
+    {
+     "key": "weights/text-encoders/20261216/ltx-video/text_encoder/model-00001-of-00004.safetensors",
+     "size": 4989319680,
+     "dest": "model-00001-of-00004.safetensors",
+     "sha256": "7a68b2c8c080696a10109612a649bc69330991ecfea65930ccfdfbdb011f2686"
+    },
+    {
+     "key": "weights/text-encoders/20261216/ltx-video/text_encoder/model-00002-of-00004.safetensors",
+     "size": 4999830656,
+     "dest": "model-00002-of-00004.safetensors",
+     "sha256": "b8ed6556d7507e38af5b428c605fb2a6f2bdb7e80bd481308b865f7a40c551ca"
+    },
+    {
+     "key": "weights/text-encoders/20261216/ltx-video/text_encoder/model-00003-of-00004.safetensors",
+     "size": 4865612720,
+     "dest": "model-00003-of-00004.safetensors",
+     "sha256": "c831635f83041f83faf0024b39c6ecb21b45d70dd38a63ea5bac6c7c6e5e558c"
+    },
+    {
+     "key": "weights/text-encoders/20261216/ltx-video/text_encoder/model-00004-of-00004.safetensors",
+     "size": 4194506688,
+     "dest": "model-00004-of-00004.safetensors",
+     "sha256": "02a5f2d69205be92ad48fe5d712d38c2ff55627969116aeffc58bd75a28da468"
+    },
+    {
+     "key": "weights/text-encoders/20261216/t5-base/tokenizer.json",
+     "size": 1389353,
+     "dest": "tokenizer.json",
+     "sha256": "d2acde0d8d71dd30a711834b07781b9c89feaac33fd332f60507699282740066"
+    }
+   ]
+  },
+  "t5-base/stable-audio@v1": {
+   "bytes": 893036951,
+   "disk_gb": 15,
+   "gpu_pools": [
+    "ADA_24",
+    "AMPERE_24",
+    "AMPERE_16"
+   ],
+   "files": [
+    {
+     "key": "weights/text-encoders/20261216/t5-base/config.json",
+     "size": 1208,
+     "dest": "config.json",
+     "sha256": "46dd7cb62d29c81fb551e0ef1ea274c24a46ba441eeb948897706252933df033"
+    },
+    {
+     "key": "weights/text-encoders/20261216/t5-base/model.safetensors",
+     "size": 891646390,
+     "dest": "model.safetensors",
+     "sha256": "a90903540cc02cbeb7ff9f823f1a80eb778c7e22426a0e620b01c77a5ec8f5b4"
+    },
+    {
+     "key": "weights/text-encoders/20261216/t5-base/tokenizer.json",
+     "size": 1389353,
+     "dest": "tokenizer.json",
+     "sha256": "d2acde0d8d71dd30a711834b07781b9c89feaac33fd332f60507699282740066"
+    }
+   ]
+  },
+  "gemma-4-12b/ltx2.5@v1": {
+   "bytes": 23951722644,
+   "disk_gb": 41,
+   "gpu_pools": [
+    "AMPERE_48",
+    "ADA_48_PRO",
+    "ADA_80_PRO",
+    "AMPERE_80"
+   ],
+   "files": [
+    {
+     "key": "weights/ltx25/426936f8b22dc28e4def61e515478b0b7e4a53cc/text_encoder/config.json",
+     "size": 4594,
+     "dest": "config.json"
+    },
+    {
+     "key": "weights/ltx25/426936f8b22dc28e4def61e515478b0b7e4a53cc/text_encoder/model-00001-of-00005.safetensors",
+     "size": 4961189118,
+     "dest": "model-00001-of-00005.safetensors"
+    },
+    {
+     "key": "weights/ltx25/426936f8b22dc28e4def61e515478b0b7e4a53cc/text_encoder/model-00002-of-00005.safetensors",
+     "size": 4966688198,
+     "dest": "model-00002-of-00005.safetensors"
+    },
+    {
+     "key": "weights/ltx25/426936f8b22dc28e4def61e515478b0b7e4a53cc/text_encoder/model-00003-of-00005.safetensors",
+     "size": 4884113678,
+     "dest": "model-00003-of-00005.safetensors"
+    },
+    {
+     "key": "weights/ltx25/426936f8b22dc28e4def61e515478b0b7e4a53cc/text_encoder/model-00004-of-00005.safetensors",
+     "size": 4986341908,
+     "dest": "model-00004-of-00005.safetensors"
+    },
+    {
+     "key": "weights/ltx25/426936f8b22dc28e4def61e515478b0b7e4a53cc/text_encoder/model-00005-of-00005.safetensors",
+     "size": 4121215522,
+     "dest": "model-00005-of-00005.safetensors"
+    },
+    {
+     "key": "weights/ltx25/426936f8b22dc28e4def61e515478b0b7e4a53cc/tokenizer/tokenizer.json",
+     "size": 32169626,
+     "dest": "tokenizer.json"
+    }
+   ]
+  },
+  "gemma-3-12b/ltx2@v1": {
+   "bytes": 48782829200,
+   "disk_gb": 68,
+   "gpu_pools": [
+    "AMPERE_48",
+    "ADA_48_PRO",
+    "ADA_80_PRO",
+    "AMPERE_80"
+   ],
+   "files": [
+    {
+     "key": "weights/ltx2/dfcc2108383fe1aaa0584bdf55d368a4bdadd90c/text_encoder/config.json",
+     "size": 2960,
+     "dest": "config.json"
+    },
+    {
+     "key": "weights/ltx2/dfcc2108383fe1aaa0584bdf55d368a4bdadd90c/text_encoder/model-00001-of-00011.safetensors",
+     "size": 1685223128,
+     "dest": "model-00001-of-00011.safetensors"
+    },
+    {
+     "key": "weights/ltx2/dfcc2108383fe1aaa0584bdf55d368a4bdadd90c/text_encoder/model-00002-of-00011.safetensors",
+     "size": 4987027384,
+     "dest": "model-00002-of-00011.safetensors"
+    },
+    {
+     "key": "weights/ltx2/dfcc2108383fe1aaa0584bdf55d368a4bdadd90c/text_encoder/model-00003-of-00011.safetensors",
+     "size": 4844749824,
+     "dest": "model-00003-of-00011.safetensors"
+    },
+    {
+     "key": "weights/ltx2/dfcc2108383fe1aaa0584bdf55d368a4bdadd90c/text_encoder/model-00004-of-00011.safetensors",
+     "size": 4954909736,
+     "dest": "model-00004-of-00011.safetensors"
+    },
+    {
+     "key": "weights/ltx2/dfcc2108383fe1aaa0584bdf55d368a4bdadd90c/text_encoder/model-00005-of-00011.safetensors",
+     "size": 4907664584,
+     "dest": "model-00005-of-00011.safetensors"
+    },
+    {
+     "key": "weights/ltx2/dfcc2108383fe1aaa0584bdf55d368a4bdadd90c/text_encoder/model-00006-of-00011.safetensors",
+     "size": 4954909792,
+     "dest": "model-00006-of-00011.safetensors"
+    },
+    {
+     "key": "weights/ltx2/dfcc2108383fe1aaa0584bdf55d368a4bdadd90c/text_encoder/model-00007-of-00011.safetensors",
+     "size": 4907664584,
+     "dest": "model-00007-of-00011.safetensors"
+    },
+    {
+     "key": "weights/ltx2/dfcc2108383fe1aaa0584bdf55d368a4bdadd90c/text_encoder/model-00008-of-00011.safetensors",
+     "size": 4954909792,
+     "dest": "model-00008-of-00011.safetensors"
+    },
+    {
+     "key": "weights/ltx2/dfcc2108383fe1aaa0584bdf55d368a4bdadd90c/text_encoder/model-00009-of-00011.safetensors",
+     "size": 4907664584,
+     "dest": "model-00009-of-00011.safetensors"
+    },
+    {
+     "key": "weights/ltx2/dfcc2108383fe1aaa0584bdf55d368a4bdadd90c/text_encoder/model-00010-of-00011.safetensors",
+     "size": 4954909792,
+     "dest": "model-00010-of-00011.safetensors"
+    },
+    {
+     "key": "weights/ltx2/dfcc2108383fe1aaa0584bdf55d368a4bdadd90c/text_encoder/model-00011-of-00011.safetensors",
+     "size": 2689808472,
+     "dest": "model-00011-of-00011.safetensors"
+    },
+    {
+     "key": "weights/ltx2/dfcc2108383fe1aaa0584bdf55d368a4bdadd90c/tokenizer/tokenizer.json",
+     "size": 33384568,
+     "dest": "tokenizer.json"
+    }
+   ]
+  },
+  "gemma-2-2b/sana@v1": {
+   "bytes": 5263080101,
+   "disk_gb": 20,
+   "gpu_pools": [
+    "ADA_24",
+    "AMPERE_24",
+    "AMPERE_16"
+   ],
+   "files": [
+    {
+     "key": "weights/sana-video-2b-480p/db5f398b13ca086d09a50ce156c20527773841b1/text_encoder/config.json",
+     "size": 1460,
+     "dest": "config.json"
+    },
+    {
+     "key": "weights/sana-video-2b-480p/db5f398b13ca086d09a50ce156c20527773841b1/text_encoder/model-00001-of-00002.safetensors",
+     "size": 4988024144,
+     "dest": "model-00001-of-00002.safetensors"
+    },
+    {
+     "key": "weights/sana-video-2b-480p/db5f398b13ca086d09a50ce156c20527773841b1/text_encoder/model-00002-of-00002.safetensors",
+     "size": 240691624,
+     "dest": "model-00002-of-00002.safetensors"
+    },
+    {
+     "key": "weights/sana-video-2b-480p/db5f398b13ca086d09a50ce156c20527773841b1/tokenizer/tokenizer.json",
+     "size": 34362873,
+     "dest": "tokenizer.json"
+    }
+   ]
+  },
+  "qwen3-vl-32b/h3@v1": {
+   "bytes": 66721946749,
+   "disk_gb": 88,
+   "gpu_pools": [
+    "ADA_80_PRO",
+    "AMPERE_80",
+    "HOPPER_141"
+   ],
+   "files": [
+    {
+     "key": "weights/h3-base/42ed227ee7df40d41602854ae760620d6eb651fe/text_encoder/config.json",
+     "size": 1474,
+     "dest": "config.json"
+    },
+    {
+     "key": "weights/h3-base/42ed227ee7df40d41602854ae760620d6eb651fe/text_encoder/model-00001-of-00014.safetensors",
+     "size": 4932328944,
+     "dest": "model-00001-of-00014.safetensors"
+    },
+    {
+     "key": "weights/h3-base/42ed227ee7df40d41602854ae760620d6eb651fe/text_encoder/model-00002-of-00014.safetensors",
+     "size": 4875990528,
+     "dest": "model-00002-of-00014.safetensors"
+    },
+    {
+     "key": "weights/h3-base/42ed227ee7df40d41602854ae760620d6eb651fe/text_encoder/model-00003-of-00014.safetensors",
+     "size": 4875990552,
+     "dest": "model-00003-of-00014.safetensors"
+    },
+    {
+     "key": "weights/h3-base/42ed227ee7df40d41602854ae760620d6eb651fe/text_encoder/model-00004-of-00014.safetensors",
+     "size": 4875990584,
+     "dest": "model-00004-of-00014.safetensors"
+    },
+    {
+     "key": "weights/h3-base/42ed227ee7df40d41602854ae760620d6eb651fe/text_encoder/model-00005-of-00014.safetensors",
+     "size": 4875990584,
+     "dest": "model-00005-of-00014.safetensors"
+    },
+    {
+     "key": "weights/h3-base/42ed227ee7df40d41602854ae760620d6eb651fe/text_encoder/model-00006-of-00014.safetensors",
+     "size": 4875990584,
+     "dest": "model-00006-of-00014.safetensors"
+    },
+    {
+     "key": "weights/h3-base/42ed227ee7df40d41602854ae760620d6eb651fe/text_encoder/model-00007-of-00014.safetensors",
+     "size": 4875990584,
+     "dest": "model-00007-of-00014.safetensors"
+    },
+    {
+     "key": "weights/h3-base/42ed227ee7df40d41602854ae760620d6eb651fe/text_encoder/model-00008-of-00014.safetensors",
+     "size": 4875990584,
+     "dest": "model-00008-of-00014.safetensors"
+    },
+    {
+     "key": "weights/h3-base/42ed227ee7df40d41602854ae760620d6eb651fe/text_encoder/model-00009-of-00014.safetensors",
+     "size": 4875990584,
+     "dest": "model-00009-of-00014.safetensors"
+    },
+    {
+     "key": "weights/h3-base/42ed227ee7df40d41602854ae760620d6eb651fe/text_encoder/model-00010-of-00014.safetensors",
+     "size": 4875990584,
+     "dest": "model-00010-of-00014.safetensors"
+    },
+    {
+     "key": "weights/h3-base/42ed227ee7df40d41602854ae760620d6eb651fe/text_encoder/model-00011-of-00014.safetensors",
+     "size": 4875990584,
+     "dest": "model-00011-of-00014.safetensors"
+    },
+    {
+     "key": "weights/h3-base/42ed227ee7df40d41602854ae760620d6eb651fe/text_encoder/model-00012-of-00014.safetensors",
+     "size": 4875990584,
+     "dest": "model-00012-of-00014.safetensors"
+    },
+    {
+     "key": "weights/h3-base/42ed227ee7df40d41602854ae760620d6eb651fe/text_encoder/model-00013-of-00014.safetensors",
+     "size": 4875990584,
+     "dest": "model-00013-of-00014.safetensors"
+    },
+    {
+     "key": "weights/h3-base/42ed227ee7df40d41602854ae760620d6eb651fe/text_encoder/model-00014-of-00014.safetensors",
+     "size": 3270697008,
+     "dest": "model-00014-of-00014.safetensors"
+    },
+    {
+     "key": "weights/h3-base/42ed227ee7df40d41602854ae760620d6eb651fe/tokenizer/tokenizer.json",
+     "size": 7032403,
+     "dest": "tokenizer.json"
+    }
+   ]
+  },
+  "qwen3-vl-8b/h3-recovered@v1": {
+   "bytes": 10635859619,
+   "disk_gb": 26,
+   "gpu_pools": [
+    "ADA_24",
+    "AMPERE_24",
+    "ADA_32_PRO",
+    "AMPERE_48"
+   ],
+   "files": [
+    {
+     "key": "weights/text-encoders/20261216/minimax-h3-recovered-8b/text_encoders/recovered_8b/ara.safetensors",
+     "size": 29367232,
+     "dest": "ara.safetensors",
+     "sha256": "4e31eac82f99f38e68e65d2f1352dba3b307c06c6a5b5bb03890c422a419d863"
+    },
+    {
+     "key": "weights/text-encoders/20261216/minimax-h3-recovered-8b/text_encoders/recovered_8b/conditioning_adapter.safetensors",
+     "size": 93339984,
+     "dest": "conditioning_adapter.safetensors",
+     "sha256": "59167808bca712ecd2078997f234d90ccfe46f42715e9e63fc6def4867655866"
+    },
+    {
+     "key": "weights/text-encoders/20261216/minimax-h3-recovered-8b/text_encoders/recovered_8b/qwen3vl_8b_minimax_h3_recovered_bf16.safetensors",
+     "size": 10506120000,
+     "dest": "qwen3vl_8b_minimax_h3_recovered_bf16.safetensors",
+     "sha256": "cafe7b2ba5a1ebf20ed7456a511622e5b369cb4d724572f615675db6df760cb3"
+    },
+    {
+     "key": "weights/text-encoders/20261216/qwen3-vl-8b-instruct/tokenizer.json",
+     "size": 7032403,
+     "dest": "tokenizer.json",
+     "sha256": "a5d85b6dcc535e6b93115a9ef287e6132fdbf30270da6218194ba742261173c7"
+    }
+   ]
+  },
+  "qwen3-vl-4b/lingbot@v1": {
+   "bytes": 8882753252,
+   "disk_gb": 24,
+   "gpu_pools": [
+    "ADA_24",
+    "AMPERE_24",
+    "AMPERE_16"
+   ],
+   "files": [
+    {
+     "key": "weights/lingbot-video-moe-30b-a3b/f2e538f64afe00cc4ae674db2aeb52e2945edfd5/text_encoder/config.json",
+     "size": 1505,
+     "dest": "config.json"
+    },
+    {
+     "key": "weights/lingbot-video-moe-30b-a3b/f2e538f64afe00cc4ae674db2aeb52e2945edfd5/text_encoder/model-00001-of-00002.safetensors",
+     "size": 4967229296,
+     "dest": "model-00001-of-00002.safetensors"
+    },
+    {
+     "key": "weights/lingbot-video-moe-30b-a3b/f2e538f64afe00cc4ae674db2aeb52e2945edfd5/text_encoder/model-00002-of-00002.safetensors",
+     "size": 3908490048,
+     "dest": "model-00002-of-00002.safetensors"
+    },
+    {
+     "key": "weights/lingbot-video-moe-30b-a3b/f2e538f64afe00cc4ae674db2aeb52e2945edfd5/text_encoder/tokenizer.json",
+     "size": 7032403,
+     "dest": "tokenizer.json"
+    }
+   ]
+  },
+  "qwen2.5-vl-7b/hunyuan1.5@v1": {
+   "bytes": 14152698327,
+   "disk_gb": 30,
+   "gpu_pools": [
+    "ADA_24",
+    "AMPERE_24",
+    "ADA_32_PRO",
+    "AMPERE_48"
+   ],
+   "files": [
+    {
+     "key": "weights/hy15-480-t2v/286be7ce72277246578a3e3cc2487e95ddae5bcf/text_encoder/config.json",
+     "size": 1471,
+     "dest": "config.json"
+    },
+    {
+     "key": "weights/hy15-480-t2v/286be7ce72277246578a3e3cc2487e95ddae5bcf/text_encoder/model-00001-of-00003.safetensors",
+     "size": 4877660152,
+     "dest": "model-00001-of-00003.safetensors"
+    },
+    {
+     "key": "weights/hy15-480-t2v/286be7ce72277246578a3e3cc2487e95ddae5bcf/text_encoder/model-00002-of-00003.safetensors",
+     "size": 4932750280,
+     "dest": "model-00002-of-00003.safetensors"
+    },
+    {
+     "key": "weights/hy15-480-t2v/286be7ce72277246578a3e3cc2487e95ddae5bcf/text_encoder/model-00003-of-00003.safetensors",
+     "size": 4330864528,
+     "dest": "model-00003-of-00003.safetensors"
+    },
+    {
+     "key": "weights/hy15-480-t2v/286be7ce72277246578a3e3cc2487e95ddae5bcf/tokenizer/tokenizer.json",
+     "size": 11421896,
+     "dest": "tokenizer.json"
+    }
+   ]
+  },
+  "qwen2.5-vl-7b/kandinsky5@v1": {
+   "bytes": 16591447579,
+   "disk_gb": 33,
+   "gpu_pools": [
+    "AMPERE_48",
+    "ADA_48_PRO",
+    "ADA_80_PRO",
+    "AMPERE_80"
+   ],
+   "files": [
+    {
+     "key": "weights/text-encoders/20261216/kandinsky5/text_encoder/config.json",
+     "size": 1374,
+     "dest": "config.json",
+     "sha256": "77d9ec7321cc572e3579e2c84799c9cadaded63c49ce93b101733349fc330c43"
+    },
+    {
+     "key": "weights/text-encoders/20261216/kandinsky5/text_encoder/model-00001-of-00005.safetensors",
+     "size": 3900233256,
+     "dest": "model-00001-of-00005.safetensors",
+     "sha256": "e97b877e47fde53a6c6e77aafb36e58e91ee9d95c4a3eeac6f1b5c0e6a1c986e"
+    },
+    {
+     "key": "weights/text-encoders/20261216/kandinsky5/text_encoder/model-00002-of-00005.safetensors",
+     "size": 3864726320,
+     "dest": "model-00002-of-00005.safetensors",
+     "sha256": "a9a300a43b4724eee2abe7c18ceb26768d0ab011eb0cad19d9bfd2476a24d024"
+    },
+    {
+     "key": "weights/text-encoders/20261216/kandinsky5/text_encoder/model-00003-of-00005.safetensors",
+     "size": 3864726424,
+     "dest": "model-00003-of-00005.safetensors",
+     "sha256": "111223d173e00bbee81cba1216fad28668df3476706b7fd26f4d5b50f8b3a507"
+    },
+    {
+     "key": "weights/text-encoders/20261216/kandinsky5/text_encoder/model-00004-of-00005.safetensors",
+     "size": 3864733680,
+     "dest": "model-00004-of-00005.safetensors",
+     "sha256": "ef47f634fa57d46ee134edcc09f34085a47da1e16c12a2abe0d67118be6d72ed"
+    },
+    {
+     "key": "weights/text-encoders/20261216/kandinsky5/text_encoder/model-00005-of-00005.safetensors",
+     "size": 1089994880,
+     "dest": "model-00005-of-00005.safetensors",
+     "sha256": "0c859795ad3a627a9b95bcb762e059d5b768a4a36fdd4affeff269d93fdecc67"
+    },
+    {
+     "key": "weights/text-encoders/20261216/kandinsky5/tokenizer/tokenizer.json",
+     "size": 7031645,
+     "dest": "tokenizer.json",
+     "sha256": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539"
+    }
+   ]
+  },
+  "qwen3-4b/z-image@v1": {
+   "bytes": 8056405380,
+   "disk_gb": 23,
+   "gpu_pools": [
+    "ADA_24",
+    "AMPERE_24",
+    "AMPERE_16"
+   ],
+   "files": [
+    {
+     "key": "weights/text-encoders/20261216/z-image-turbo/text_encoder/config.json",
+     "size": 726,
+     "dest": "config.json",
+     "sha256": "8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a"
+    },
+    {
+     "key": "weights/text-encoders/20261216/z-image-turbo/text_encoder/model-00001-of-00003.safetensors",
+     "size": 3957900840,
+     "dest": "model-00001-of-00003.safetensors",
+     "sha256": "328a91d3122359d5547f9d79521205bc0a46e1f79a792dfe650e99fc2d651223"
+    },
+    {
+     "key": "weights/text-encoders/20261216/z-image-turbo/text_encoder/model-00002-of-00003.safetensors",
+     "size": 3987450520,
+     "dest": "model-00002-of-00003.safetensors",
+     "sha256": "6cd087b316306a68c562436b5492edbcf6e16c6dba3a1308279caa5a58e21ca5"
+    },
+    {
+     "key": "weights/text-encoders/20261216/z-image-turbo/text_encoder/model-00003-of-00003.safetensors",
+     "size": 99630640,
+     "dest": "model-00003-of-00003.safetensors",
+     "sha256": "7ca841ee75b9c61267c0c6148fd8d096d3d21b6d3e161256a9b878154f91fc52"
+    },
+    {
+     "key": "weights/text-encoders/20261216/z-image-turbo/tokenizer/tokenizer.json",
+     "size": 11422654,
+     "dest": "tokenizer.json",
+     "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+    }
+   ]
+  },
+  "qwen3-4b/flux2-klein@v1": {
+   "bytes": 8056406182,
+   "disk_gb": 23,
+   "gpu_pools": [
+    "ADA_24",
+    "AMPERE_24",
+    "AMPERE_16"
+   ],
+   "files": [
+    {
+     "key": "weights/text-encoders/20261216/flux2-klein-4b/text_encoder/config.json",
+     "size": 1536,
+     "dest": "config.json",
+     "sha256": "214b4c29a0d975e9fddf9994a5673f22cb2c4c5750352f9227c2c3251ebeab40"
+    },
+    {
+     "key": "weights/text-encoders/20261216/flux2-klein-4b/text_encoder/model-00001-of-00002.safetensors",
+     "size": 4967215360,
+     "dest": "model-00001-of-00002.safetensors",
+     "sha256": "8c0506e7f4936fa7e26183a4fd8da4e2bdbc5990ba64ae441f965d51228f36ea"
+    },
+    {
+     "key": "weights/text-encoders/20261216/flux2-klein-4b/text_encoder/model-00002-of-00002.safetensors",
+     "size": 3077766632,
+     "dest": "model-00002-of-00002.safetensors",
+     "sha256": "82f2bd839378541b0557bfabaf37c7d3d637071fdcb73302dedd7cf61162ce07"
+    },
+    {
+     "key": "weights/text-encoders/20261216/flux2-klein-4b/tokenizer/tokenizer.json",
+     "size": 11422654,
+     "dest": "tokenizer.json",
+     "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+    }
+   ]
+  },
+  "qwen3-8b/flux2-klein@v1": {
+   "bytes": 16392940158,
+   "disk_gb": 33,
+   "gpu_pools": [
+    "AMPERE_48",
+    "ADA_48_PRO",
+    "ADA_80_PRO",
+    "AMPERE_80"
+   ],
+   "files": [
+    {
+     "key": "weights/text-encoders/20261216/qwen3-8b/config.json",
+     "size": 728,
+     "dest": "config.json",
+     "sha256": "f7c4eadfbbf522470667b797a3c89be2524832d2d599797248dc304fff447c30"
+    },
+    {
+     "key": "weights/text-encoders/20261216/qwen3-8b/model-00001-of-00005.safetensors",
+     "size": 3996250744,
+     "dest": "model-00001-of-00005.safetensors",
+     "sha256": "31d6a825ae35f11fb85b195b4c42c146c051e446433125a215336abdf95cbf5f"
+    },
+    {
+     "key": "weights/text-encoders/20261216/qwen3-8b/model-00002-of-00005.safetensors",
+     "size": 3993160032,
+     "dest": "model-00002-of-00005.safetensors",
+     "sha256": "5991236cea6fe21f3d43cab0f0e84448734fbbe0789816202989f2ddc9d18282"
+    },
+    {
+     "key": "weights/text-encoders/20261216/qwen3-8b/model-00003-of-00005.safetensors",
+     "size": 3959604768,
+     "dest": "model-00003-of-00005.safetensors",
+     "sha256": "c5185c4794be2d8a9784d5753c9922db38df478ce11f9ed0b415b7304d896836"
+    },
+    {
+     "key": "weights/text-encoders/20261216/qwen3-8b/model-00004-of-00005.safetensors",
+     "size": 3187841392,
+     "dest": "model-00004-of-00005.safetensors",
+     "sha256": "b5ee7de71fbf17db3d5704e0c8f2bc7d005ca9e1d7ca2aeb19827b0cfcaa917a"
+    },
+    {
+     "key": "weights/text-encoders/20261216/qwen3-8b/model-00005-of-00005.safetensors",
+     "size": 1244659840,
+     "dest": "model-00005-of-00005.safetensors",
+     "sha256": "20c2d6366ab85c90786ccdd829cd2b9e7d30ef3b2ebbb998280e7e4014b542ff"
+    },
+    {
+     "key": "weights/text-encoders/20261216/qwen3-8b/tokenizer.json",
+     "size": 11422654,
+     "dest": "tokenizer.json",
+     "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+    }
+   ]
+  },
+  "mistral-small-3.1-24b/flux2-dev@v1": {
+   "bytes": 48039879774,
+   "disk_gb": 67,
+   "gpu_pools": [
+    "ADA_80_PRO",
+    "AMPERE_80",
+    "HOPPER_141"
+   ],
+   "files": [
+    {
+     "key": "weights/text-encoders/20261216/mistral-small-3.1-24b/config.json",
+     "size": 1177,
+     "dest": "config.json",
+     "sha256": "ce3ec410cac74da358f786c574b73b6624c50c8bb876bcb628f06500fe07adcc"
+    },
+    {
+     "key": "weights/text-encoders/20261216/mistral-small-3.1-24b/model-00001-of-00010.safetensors",
+     "size": 4883550696,
+     "dest": "model-00001-of-00010.safetensors",
+     "sha256": "4d735fce2330e13fa96c0ad839fbf703481ab05680593ad32b9219be30c9ff92"
+    },
+    {
+     "key": "weights/text-encoders/20261216/mistral-small-3.1-24b/model-00002-of-00010.safetensors",
+     "size": 4781593336,
+     "dest": "model-00002-of-00010.safetensors",
+     "sha256": "99c38a089b14a0fca228899132eb8db54ea551bdc96b639267d5177e4a172776"
+    },
+    {
+     "key": "weights/text-encoders/20261216/mistral-small-3.1-24b/model-00003-of-00010.safetensors",
+     "size": 4886472224,
+     "dest": "model-00003-of-00010.safetensors",
+     "sha256": "4917b19a128315c56c8ff3cdf531d9a88371314098c2698e28ac03a6d8c77813"
+    },
+    {
+     "key": "weights/text-encoders/20261216/mistral-small-3.1-24b/model-00004-of-00010.safetensors",
+     "size": 4781593376,
+     "dest": "model-00004-of-00010.safetensors",
+     "sha256": "acc83eeee5e993095ca9ad7518bf29f511b9e13b6b57d4f53580e9b8b6c084fe"
+    },
+    {
+     "key": "weights/text-encoders/20261216/mistral-small-3.1-24b/model-00005-of-00010.safetensors",
+     "size": 4781593368,
+     "dest": "model-00005-of-00010.safetensors",
+     "sha256": "5d81e8c278b8af82f96a69f36ce71e743a70aa8fe28d3118bd8d24dae5001b62"
+    },
+    {
+     "key": "weights/text-encoders/20261216/mistral-small-3.1-24b/model-00006-of-00010.safetensors",
+     "size": 4886472248,
+     "dest": "model-00006-of-00010.safetensors",
+     "sha256": "8ca257e4f5ee8446536562de3e0b7e1e2614d23b22311bf29bb88385218ba1d9"
+    },
+    {
+     "key": "weights/text-encoders/20261216/mistral-small-3.1-24b/model-00007-of-00010.safetensors",
+     "size": 4781593376,
+     "dest": "model-00007-of-00010.safetensors",
+     "sha256": "f880e9065a25eac3e4986d9b4d45ae0225fe59e093731ad633fded7e91ce058f"
+    },
+    {
+     "key": "weights/text-encoders/20261216/mistral-small-3.1-24b/model-00008-of-00010.safetensors",
+     "size": 4781593368,
+     "dest": "model-00008-of-00010.safetensors",
+     "sha256": "3bc98dc787b471919b469862a9c67f39f9ab2a407e641614da858cd35cb65823"
+    },
+    {
+     "key": "weights/text-encoders/20261216/mistral-small-3.1-24b/model-00009-of-00010.safetensors",
+     "size": 4886472248,
+     "dest": "model-00009-of-00010.safetensors",
+     "sha256": "b1ad95f53916db9384b80f3a233fb524d3085136b9065fd39a1fdf4f1749c401"
+    },
+    {
+     "key": "weights/text-encoders/20261216/mistral-small-3.1-24b/model-00010-of-00010.safetensors",
+     "size": 4571866320,
+     "dest": "model-00010-of-00010.safetensors",
+     "sha256": "97a62f323631157567b35651d7f835baaf290e5fc17c92bb888023cdb43218d1"
+    },
+    {
+     "key": "weights/text-encoders/20261216/mistral-small-3.1-24b/tokenizer.json",
+     "size": 17078037,
+     "dest": "tokenizer.json",
+     "sha256": "b76085f9923309d873994d444989f7eb6ec074b06f25b58f1e8d7b7741070949"
+    }
+   ]
+  },
+  "byt5-small/default@v1": {
+   "bytes": 870644021,
+   "disk_gb": 15,
+   "gpu_pools": [
+    "ADA_24",
+    "AMPERE_24",
+    "AMPERE_16"
+   ],
+   "files": [
+    {
+     "key": "weights/text-encoders/20261216/glm-image/text_encoder/config.json",
+     "size": 781,
+     "dest": "config.json",
+     "sha256": "f63c1c853b48d04e6b4ed28911a320ab8cdd8333399a08571053303eec567411"
+    },
+    {
+     "key": "weights/text-encoders/20261216/glm-image/text_encoder/model.safetensors",
+     "size": 870643240,
+     "dest": "model.safetensors",
+     "sha256": "aa1ce00ffb0fe8912dfe32c11ba235b87511604298b605ef95314668a02f2bbf"
+    }
+   ]
+  },
+  "byt5-small/glyph@v1": {
+   "bytes": 877273910,
+   "disk_gb": 15,
+   "gpu_pools": [
+    "ADA_24",
+    "AMPERE_24",
+    "AMPERE_16"
+   ],
+   "files": [
+    {
+     "key": "weights/hy15-480-t2v/286be7ce72277246578a3e3cc2487e95ddae5bcf/text_encoder_2/config.json",
+     "size": 782,
+     "dest": "config.json"
+    },
+    {
+     "key": "weights/hy15-480-t2v/286be7ce72277246578a3e3cc2487e95ddae5bcf/text_encoder_2/model.safetensors",
+     "size": 877273128,
+     "dest": "model.safetensors"
+    }
+   ]
+  },
+  "clip-vit-l-14/default@v1": {
+   "bytes": 1712769102,
+   "disk_gb": 16,
+   "gpu_pools": [
+    "ADA_24",
+    "AMPERE_24",
+    "AMPERE_16"
+   ],
+   "files": [
+    {
+     "key": "weights/text-encoders/20261216/clip-vit-large-patch14/config.json",
+     "size": 4519,
+     "dest": "config.json",
+     "sha256": "8a09b467700c58138c29d53c605b34ebc69beaadd13274a8a2af8ad2c2f4032a"
+    },
+    {
+     "key": "weights/text-encoders/20261216/clip-vit-large-patch14/model.safetensors",
+     "size": 1710540580,
+     "dest": "model.safetensors",
+     "sha256": "a2bf730a0c7debf160f7a6b50b3aaf3703e7e88ac73de7a314903141db026dcb"
+    },
+    {
+     "key": "weights/text-encoders/20261216/clip-vit-large-patch14/tokenizer.json",
+     "size": 2224003,
+     "dest": "tokenizer.json",
+     "sha256": "a83e0809aa4c3af7208b2df632a7a69668c6d48775b3c3fe4e1b1199d1f8b8f4"
+    }
+   ]
+  },
+  "clip-vit-l-14/pooled@v1": {
+   "bytes": 1712769102,
+   "disk_gb": 16,
+   "gpu_pools": [
+    "ADA_24",
+    "AMPERE_24",
+    "AMPERE_16"
+   ],
+   "files": [
+    {
+     "key": "weights/text-encoders/20261216/clip-vit-large-patch14/config.json",
+     "size": 4519,
+     "dest": "config.json",
+     "sha256": "8a09b467700c58138c29d53c605b34ebc69beaadd13274a8a2af8ad2c2f4032a"
+    },
+    {
+     "key": "weights/text-encoders/20261216/clip-vit-large-patch14/model.safetensors",
+     "size": 1710540580,
+     "dest": "model.safetensors",
+     "sha256": "a2bf730a0c7debf160f7a6b50b3aaf3703e7e88ac73de7a314903141db026dcb"
+    },
+    {
+     "key": "weights/text-encoders/20261216/clip-vit-large-patch14/tokenizer.json",
+     "size": 2224003,
+     "dest": "tokenizer.json",
+     "sha256": "a83e0809aa4c3af7208b2df632a7a69668c6d48775b3c3fe4e1b1199d1f8b8f4"
+    }
+   ]
+  },
+  "clip-vit-l-14/sd3@v1": {
+   "bytes": 1712769102,
+   "disk_gb": 16,
+   "gpu_pools": [
+    "ADA_24",
+    "AMPERE_24",
+    "AMPERE_16"
+   ],
+   "files": [
+    {
+     "key": "weights/text-encoders/20261216/clip-vit-large-patch14/config.json",
+     "size": 4519,
+     "dest": "config.json",
+     "sha256": "8a09b467700c58138c29d53c605b34ebc69beaadd13274a8a2af8ad2c2f4032a"
+    },
+    {
+     "key": "weights/text-encoders/20261216/clip-vit-large-patch14/model.safetensors",
+     "size": 1710540580,
+     "dest": "model.safetensors",
+     "sha256": "a2bf730a0c7debf160f7a6b50b3aaf3703e7e88ac73de7a314903141db026dcb"
+    },
+    {
+     "key": "weights/text-encoders/20261216/clip-vit-large-patch14/tokenizer.json",
+     "size": 2224003,
+     "dest": "tokenizer.json",
+     "sha256": "a83e0809aa4c3af7208b2df632a7a69668c6d48775b3c3fe4e1b1199d1f8b8f4"
+    }
+   ]
+  },
+  "clip-vit-bigg-14/sd3@v1": {
+   "bytes": 10160659578,
+   "disk_gb": 26,
+   "gpu_pools": [
+    "ADA_24",
+    "AMPERE_24",
+    "AMPERE_16"
+   ],
+   "files": [
+    {
+     "key": "weights/text-encoders/20261216/clip-vit-bigg-14/config.json",
+     "size": 4877,
+     "dest": "config.json",
+     "sha256": "19e294229f72b1db7b9442869b814f71eeb05eae3eb2729fa41da7f444039dfb"
+    },
+    {
+     "key": "weights/text-encoders/20261216/clip-vit-bigg-14/pytorch_model-00001-of-00002.safetensors",
+     "size": 9989894780,
+     "dest": "pytorch_model-00001-of-00002.safetensors",
+     "sha256": "5b49b8f729a0fda62f11ddf8bf351c3e5ee6cc3a400a9459b44537b3ee10d41a"
+    },
+    {
+     "key": "weights/text-encoders/20261216/clip-vit-bigg-14/pytorch_model-00002-of-00002.safetensors",
+     "size": 168535880,
+     "dest": "pytorch_model-00002-of-00002.safetensors",
+     "sha256": "36dc9b676755ac8048a09ec994a47ad359361eab01dfa6dc2cdf5decaae28e17"
+    },
+    {
+     "key": "weights/text-encoders/20261216/clip-vit-bigg-14/tokenizer.json",
+     "size": 2224041,
+     "dest": "tokenizer.json",
+     "sha256": "b556ac8c99757ffb677208af34bc8c6721572114111a6e0aaf5fa69ff0b8d842"
+    }
+   ]
+  },
+  "clip-vit-h-14-dfn5b/mmaudio@v1": {
+   "bytes": 3949163617,
+   "disk_gb": 19,
+   "gpu_pools": [
+    "ADA_24",
+    "AMPERE_24",
+    "AMPERE_16"
+   ],
+   "files": [
+    {
+     "key": "weights/mmaudio-44k-v2/eu-20261011/safetensors/clip_dfn5b_h14_384.safetensors",
+     "size": 3946939564,
+     "dest": "clip_dfn5b_h14_384.safetensors"
+    },
+    {
+     "key": "weights/mmaudio-44k-v2/eu-20261011/DFN5B-CLIP-ViT-H-14-384/tokenizer.json",
+     "size": 2224053,
+     "dest": "tokenizer.json"
+    }
+   ]
+  }
+ }
+}

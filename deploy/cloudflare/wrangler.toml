@@ -2,19 +2,26 @@ name = "text-encoding-gateway"
 main = "gateway.js"
 compatibility_date = "2026-12-01"
 workers_dev = false
+account_id = "0cd06fd37ee4e07de370821cb3852a8a"
 
-# Path-based model routing on the shared hostname. Creating this route
-# is the step that makes text-encoding.media.gia.sh live; origins must
-# be set first or every model path answers 501.
+# The custom domain (Cloudflare makes the DNS record and certificate) puts
+# the gateway at text-encoding.media.gia.sh; an id without an origin
+# answers 501.
 routes = [
-  { pattern = "text-encoding.media.gia.sh/*", zone_name = "gia.sh" },
+  { pattern = "text-encoding.media.gia.sh", custom_domain = true },
 ]
+
+# The workers' weights (/_weights/*, deploy/runpod/catalog.json's keys only).
+[[r2_buckets]]
+binding = "WEIGHTS"
+bucket_name = "fv-weights"
 
 [vars]
 # One origin per encoder id, named by rule (encoder_core::naming::origin_var):
 # ORIGIN_ + the id upper-cased with / . - @ as _. An unset origin answers 501.
 # Secrets (wrangler secret put): AUTH_TOKEN (callers), RUNPOD_API_KEY (for
-# *.api.runpod.ai origins).
+# *.api.runpod.ai origins), WEIGHTS_TOKEN (workers fetching /_weights/*).
+# deploy/runpod/serverless.py prints the ORIGIN_* lines of its endpoints.
 COLD_START_S = "90"
 # ORIGIN_UMT5_XXL_WAN_V1 = "https://<umt5-xxl/wan@v1 deployment>"
 # ORIGIN_T5_V1_1_XXL_DEFAULT_V1 = "https://<t5-v1.1-xxl/default@v1 deployment>"

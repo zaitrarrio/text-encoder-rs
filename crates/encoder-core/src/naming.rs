@@ -88,6 +88,13 @@ pub fn origin_var(id: &str) -> String {
     s
 }
 
+/// The directory an id's weights live in under a multi-encoder worker's
+/// `MODEL_DIR`: the id with `/` and `@` as `_`
+/// (`umt5-xxl/wan@v1` -> `umt5-xxl_wan_v1`).
+pub fn dir_name(id: &str) -> String {
+    id.replace(['/', '@'], "_")
+}
+
 /// Split a request path into the encoder it names and the route under it.
 ///
 /// - `/v1/{model}/{recipe}@vN/{action}` → (id, `/v1/{action}`), or
@@ -127,6 +134,15 @@ pub fn split_path(path: &str) -> Option<(String, String)> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn dir_names_are_flat() {
+        assert_eq!(dir_name("umt5-xxl/wan@v1"), "umt5-xxl_wan_v1");
+        assert_eq!(
+            dir_name("qwen2.5-vl-7b/hunyuan1.5@v1"),
+            "qwen2.5-vl-7b_hunyuan1.5_v1"
+        );
+    }
+
     use super::*;
 
     #[test]

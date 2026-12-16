@@ -81,3 +81,14 @@ jobs:
         run: pip install numpy jax safetensors "tokenizers>=0.15,<1"
       - name: Python client tests
         run: python -m unittest discover -s clients/python/tests -v
+
+  gateway:
+    name: gateway (node)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Gateway tests
+        run: node --test deploy/cloudflare/gateway.test.mjs

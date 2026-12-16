@@ -20,6 +20,18 @@
 // available" while a worker starts: the gateway retries for up to
 // COLD_START_S (default 90) seconds, then answers 503 with Retry-After.
 // Check-ins are answered here from the registry, so they never wake a GPU.
+//
+// Weights for the workers (deploy/runpod/catalog.json): a worker's
+// entrypoint reads GET /_weights/plan/<id> and fetches the listed
+// /_weights/obj/<R2 key> URLs with weights-rs (Range GETs through the
+// WEIGHTS binding to R2 fv-weights). Both need `x-weights-token:
+// <WEIGHTS_TOKEN>` (Worker secret); only keys in the catalog are served.
+
+import catalog from "../runpod/catalog.json" with { type: "json" };
+
+const CATALOG_KEYS = new Set(
+  Object.values(catalog.encoders).flatMap((e) => e.files.map((f) => f.key)),
+);
 
 // Ids before the naming convention, by their old path alias.
 const LEGACY = {
@@ -46,7 +58,6 @@ const LEGACY = {
   "clip-l-sd3": "clip-vit-l-14/sd3@v1",
   "clip-g-sd3": "clip-vit-bigg-14/sd3@v1",
   "openclip-h14": "clip-vit-h-14-dfn5b/mmaudio@v1",
-  "": "%40",
 };
 
 // Kept in step with encoder_cuda::PRESETS (a test there checks it).
@@ -101,6 +112,11 @@ const REGISTRY = [
 
 const BY_ID = Object.fromEntries(REGISTRY.map((e) => [e.encoder_id, e]));
 
+// encoder_core::naming::dir_name: a multi-encoder worker's directory per id.
+export function dirName(id) {
+  return id.replace(/[/@]/g, "_");
+}
+
 export function originVar(id) {
   return "ORIGIN_" + id.toUpperCase().replace(/[/.\-@]/g, "_");
 }
@@ -132,14 +148,64 @@ function listing() {
   return REGISTRY.map((e) => ({ ...e, path: `/v1/${e.encoder_id}` }));
 }
 
-function authorized(request, env) {
-  if (!env.AUTH_TOKEN) return false;
-  const got = request.headers.get("authorization") || "";
-  const want = `Bearer ${env.AUTH_TOKEN}`;
+function same(got, want) {
   if (got.length !== want.length) return false;
   let diff = 0;
   for (let i = 0; i < want.length; i++) diff |= got.charCodeAt(i) ^ want.charCodeAt(i);
   return diff === 0;
+}
+
+function authorized(request, env) {
+  if (!env.AUTH_TOKEN) return false;
+  return same(request.headers.get("authorization") || "", `Bearer ${env.AUTH_TOKEN}`);
+}
+
+// GET /_weights/plan/<worker | id>: weights-rs plan lines for its files.
+// GET|HEAD /_weights/obj/<key>: one catalog object, Range honoured.
+export async function weights(request, env, url) {
+  if (!env.WEIGHTS_TOKEN || !same(request.headers.get("x-weights-token") || "", env.WEIGHTS_TOKEN)) {
+    return json({ error: "unauthorized" }, 401);
+  }
+  const rest = decodeURIComponent(url.pathname.slice("/_weights/".length));
+  if (rest.startsWith("plan/")) {
+    // A worker (several ids, each under <dir_name(id)>/) or one id (flat).
+    const name = rest.slice("plan/".length);
+    const worker = catalog.workers[name];
+    const parts = worker
+      ? worker.ids.map((id) => [catalog.encoders[id], `${dirName(id)}/`])
+      : [[catalog.encoders[name], ""]];
+    if (!parts[0][0]) return json({ error: "no weights for that worker or encoder" }, 404);
+    const lines = parts.flatMap(([entry, prefix]) =>
+      entry.files.map((f) => {
+        const src = `${url.origin}/_weights/obj/${f.key}`;
+        return [src, f.size, prefix + f.dest, f.sha256 ? `sha256=${f.sha256}` : ""].join(" ").trim();
+      }),
+    );
+    return new Response(lines.join("\n") + "\n", { headers: { "content-type": "text/plain" } });
+  }
+  if (rest.startsWith("obj/")) {
+    const key = rest.slice("obj/".length);
+    if (!CATALOG_KEYS.has(key)) return json({ error: "not in the catalog" }, 404);
+    if (request.method === "HEAD") {
+      const head = await env.WEIGHTS.head(key);
+      if (!head) return json({ error: "missing" }, 404);
+      return new Response(null, { headers: { "content-length": String(head.size), "accept-ranges": "bytes" } });
+    }
+    const ranged = request.headers.has("range");
+    const obj = await env.WEIGHTS.get(key, ranged ? { range: request.headers } : {});
+    if (!obj) return json({ error: "missing" }, 404);
+    const headers = { "accept-ranges": "bytes", "content-type": "application/octet-stream" };
+    if (ranged && obj.range) {
+      const offset = obj.range.offset ?? 0;
+      const length = obj.range.length ?? obj.size - offset;
+      headers["content-range"] = `bytes ${offset}-${offset + length - 1}/${obj.size}`;
+      headers["content-length"] = String(length);
+      return new Response(obj.body, { status: 206, headers });
+    }
+    headers["content-length"] = String(obj.size);
+    return new Response(obj.body, { headers });
+  }
+  return json({ error: "not found" }, 404);
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -178,6 +244,9 @@ export default {
     const url = new URL(request.url);
     if (url.pathname === "/" || url.pathname === "/health") {
       return json({ status: "ok", service: "text-encoding", encoders: listing() });
+    }
+    if (url.pathname.startsWith("/_weights/")) {
+      return weights(request, env, url);
     }
     if (url.pathname === "/v1/encoders") {
       return json({ encoders: listing() });
