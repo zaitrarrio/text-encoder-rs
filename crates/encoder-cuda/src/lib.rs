@@ -3,8 +3,11 @@
 //! (bf16 buffers, cuBLAS GEMMs, NVRTC kernels — the same approach and
 //! cudarc version as the fastvideo models; CUDA 13.4).
 //!
-//! Families: UMT5-XXL / T5 v1.1 XXL (Wan, LTX-1), Qwen3-VL-32B text-only
-//! (H3, layer-50 hidden), Gemma 4 stacked states (LTX-2.5).
+//! Families: UMT5-XXL / T5 v1.1 XXL / T5-11B / ByT5 (`models`), Qwen3-VL-32B
+//! text-only (H3, layer-50 hidden), Gemma 4 stacked states (LTX-2.5), the
+//! generic decoder-only stack (`decoder`: Gemma 2 / 3, Qwen 2.5 / 3 / 3-VL
+//! text, Mistral 3) and CLIP's text tower (`clip`). `presets` names every
+//! served id and opens the newer ones (`open_kind`).
 //!
 //! Exclusion: there is no Metal backend. The previous candle crate
 //! provided one; dropping candle drops Metal. CPU and CUDA only.
@@ -14,7 +17,10 @@
 //! on the first GPU box against the CPU reference in this crate.
 
 pub mod backend;
+pub mod clip;
+pub mod decoder;
 pub mod models;
+pub mod presets;
 pub mod weights;
 
 #[cfg(feature = "cuda")]
@@ -25,6 +31,7 @@ pub use models::{
     bucket, clean_prompt, EncoderKind, GemmaConfig, GemmaModel, QwenConfig, QwenModel, TextEncoder,
     TokenizeKind, Umt5Config, Umt5Model, UMT5_MAX_TOKENS,
 };
+pub use presets::{open_kind, PresetInfo, PRESETS};
 pub use weights::{HostData, HostTensor, Safetensors, WeightSource};
 
 use encoder_core::{Encoder, Error, Result};
@@ -66,7 +73,7 @@ impl DeviceKind {
 }
 
 macro_rules! open_encoder {
-    ($name:ident, $cfg_ty:ty, $model:ident, $dim:expr, $max:expr, $tok:expr) => {
+    ($name:ident, $cfg_ty:ty, $model:ident, $dim:expr, $max:expr, $tok:expr, $load:expr) => {
         /// Open from a `tokenizer.json` and safetensors weights (single
         /// file or shard directory). `dtype_bf16` is accepted for env
         /// compatibility: CUDA always computes bf16, CPU always f32.
@@ -78,7 +85,7 @@ macro_rules! open_encoder {
             device: DeviceKind,
             _dtype_bf16: bool,
         ) -> Result<Box<dyn Encoder>> {
-            let tokenizer = Some(models::load_tokenizer(tokenizer_path)?);
+            let tokenizer = Some($load(tokenizer_path)?);
             let src = Safetensors::open(weights_path)?;
             let id = id.into();
             match device {
@@ -132,7 +139,8 @@ open_encoder!(
     Umt5Model,
     |c: &Umt5Config| c.d_model,
     |_: &Umt5Config| UMT5_MAX_TOKENS,
-    TokenizeKind::Umt5
+    TokenizeKind::Umt5,
+    models::load_tokenizer
 );
 
 open_encoder!(
@@ -141,7 +149,13 @@ open_encoder!(
     QwenModel,
     |c: &QwenConfig| c.hidden,
     |c: &QwenConfig| c.max_tokens,
-    TokenizeKind::Raw
+    TokenizeKind::Raw,
+    // H3's processor adds its seven markers after the Qwen vocabulary.
+    |p: &Path| models::load_tokenizer_with_added(
+        p,
+        &models::H3_ADDED_TOKENS,
+        models::H3_FIRST_ADDED_ID
+    )
 );
 open_encoder!(
     open_gemma,
@@ -149,7 +163,8 @@ open_encoder!(
     GemmaModel,
     |c: &GemmaConfig| c.states() * c.hidden,
     |c: &GemmaConfig| c.max_tokens,
-    TokenizeKind::Strip
+    TokenizeKind::Strip,
+    models::load_tokenizer
 );
 
 #[cfg(test)]

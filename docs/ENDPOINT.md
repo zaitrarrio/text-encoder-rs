@@ -6,11 +6,40 @@ autoscaling), so a busy Wan fleet never queues behind LTX or H3.
 
 | Path | Encoder | Dim | Consumers | Status |
 |---|---|---|---|---|
-| `/umt5-xxl` | `umt5-xxl@v1` (UMT5-XXL) | 4096 | fastwan, strobe, fastvideo-rs (Wan) | backend ready (cudarc/TPU), parity gate open |
-| `/t5-xxl` | `t5-xxl@v1` (T5 v1.1 XXL) | 4096 | ltx-rs (LTX-1), fastvideo-rs (LTX-1) | backend ready (cudarc T5 kind), parity gate open |
+| `/umt5-xxl` | `umt5-xxl@v1` (UMT5-XXL) | 4096 | fastwan, longlive, strobe, fastvideo-rs (Wan, LongCat) | backend ready (cudarc/TPU), parity gate open |
+| `/t5-xxl` | `t5-xxl@v1` (T5 v1.1 XXL) | 4096 | ltx-rs (LTX-1), fastvideo-rs (LTX-1, Flux, SD3.5) | backend ready (cudarc T5 kind), parity gate open |
+| `/t5-11b` | `t5-11b@v1` (T5-11B, ReLU FFN) | 1024 | fastvideo-rs (Cosmos) | CPU reference tested (tiny), parity gate open |
 | `/gemma-4` | `gemma-4@v1` (Gemma 4, 49 stacked states) | 188160 | ltx-rs (LTX-2.5), fastvideo-rs (LTX) | backend ready (cudarc), parity gate open |
+| `/gemma-3-12b` | `gemma-3-12b@v1` (Gemma-3-12B, 49 stacked states) | 188160 | fastvideo-rs (LTX-2 / 2.3) | CPU reference tested (tiny), parity gate open |
 | `/qwen3-vl-32b` | `qwen3-vl-32b@v1` (Qwen3-VL-32B, layer 50) | 5120 | h3-rs, fastvideo-rs (H3) | backend ready (cudarc, text-only), parity gate open |
-| `/clip-l` | `clip-l@v1` | 768 | misc | mock only |
+| `/qwen3-vl-8b-h3` | `qwen3-vl-8b-h3@v1` (recovered Qwen3-VL-8B + ARA LoRA + adapter) | 5120 | fastvideo-rs (H3 recovered 8B) | CPU reference tested (tiny), parity gate open |
+| `/qwen3-vl-4b-lingbot` | `qwen3-vl-4b-lingbot@v1` (final norm, template rows cropped) | 2560 | fastvideo-rs (Lingbot) | CPU reference tested (tiny), parity gate open |
+| `/qwen2.5-vl-7b-hunyuan15` | `qwen2.5-vl-7b-hunyuan15@v1` (hidden_states[-3], crop 108) | 3584 | fastvideo-rs (HunyuanVideo 1.5) | CPU reference tested (tiny), parity gate open |
+| `/qwen2.5-vl-7b-kandinsky5` | `qwen2.5-vl-7b-kandinsky5@v1` (hidden_states[-3], crop 129) | 3584 | fastvideo-rs (Kandinsky 5) | CPU reference tested (tiny), parity gate open |
+| `/qwen3-4b-zimage` | `qwen3-4b-zimage@v1` (hidden_states[-3]) | 2560 | fastvideo-rs (Z-Image) | CPU reference tested (tiny), parity gate open |
+| `/qwen3-4b-flux2` | `qwen3-4b-flux2@v1` (taps 9/18/27, padded 512) | 7680 | fastvideo-rs (Flux2 klein 4B) | CPU reference tested (tiny), parity gate open |
+| `/qwen3-8b-flux2` | `qwen3-8b-flux2@v1` (taps 9/18/27, padded 512) | 12288 | fastvideo-rs (Flux2 klein 9B) | CPU reference tested (tiny), parity gate open |
+| `/mistral3-24b-flux2` | `mistral3-24b-flux2@v1` (taps 10/20/30, padded 512) | 15360 | fastvideo-rs (Flux2 dev) | CPU reference tested (tiny), parity gate open |
+| `/gemma-2-2b-sana` | `gemma-2-2b-sana@v1` (final norm, SANA select_index) | 2304 | fastvideo-rs (SANA-Video) | CPU reference tested (tiny), parity gate open |
+| `/byt5-small` | `byt5-small@v1` (whole prompt, 256 rows) | 1472 | fastvideo-rs (GLM-Image) | CPU reference tested (tiny), parity gate open |
+| `/byt5-small-glyph` | `byt5-small-glyph@v1` (quoted text, rows id != 0; may be 0 rows) | 1472 | fastvideo-rs (HunyuanVideo 1.5) | CPU reference tested (tiny), parity gate open |
+| `/clip-l` | `clip-l@v1` (CLIP-L/14 text, final-LN hidden) | 768 | fastvideo-rs | CPU reference tested (tiny), parity gate open |
+| `/clip-l-pooled` | `clip-l-pooled@v1` (CLIP-L/14, pooled at EOS: 1 row) | 768 | fastvideo-rs (Flux, Kandinsky 5) | CPU reference tested (tiny), parity gate open |
+
+Every path is one `ENCODER_KIND` of the same server binary
+(`encoder_cuda::PRESETS`; `ENCODER_ID` alone picks it): the id fixes the
+architecture, prompt template, tapped layers and which rows come back.
+Templates, taps, crops and padding follow fastvideo-rs's local encoders,
+which these paths replace, including where fastvideo-rs departs from its
+upstream (Hunyuan 1.5 / Kandinsky 5 / Z-Image encode `system + "\n" +
+prompt` without a chat template; ByT5 runs unmasked). Fixing one there
+means a new `@v2` here. One deliberate difference: Qwen 2.5's q / k / v
+biases are loaded (fastvideo-rs drops them).
+
+Not served: GLM-Image's autoregressive GLM (a generator, not an
+encoder), CLIP-G (no consumer), Stable Audio's T5 (any T5 config works
+through `/t5-*` kinds with its `config.json`), h3-rs's vision tower and
+ltx-rs's connectors (model-side, after the encoder).
 
 Embeddings are **not interchangeable across paths** — each DiT family
 expects its own encoder's space. The path is the contract.

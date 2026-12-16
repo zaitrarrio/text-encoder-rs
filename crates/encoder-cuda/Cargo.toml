@@ -3,7 +3,7 @@ name = "encoder-cuda"
 version = "0.1.0"
 edition.workspace = true
 license.workspace = true
-description = "UMT5/T5/Qwen3-VL/Gemma-4 text encoders: pure-Rust CPU reference + own cudarc 0.17 CUDA backend (same approach as fastvideo)"
+description = "Text encoders (UMT5/T5/ByT5, Qwen 2.5/3/3-VL, Gemma 2/3/4, Mistral 3, CLIP-L): pure-Rust CPU reference + own cudarc 0.17 CUDA backend (same approach as fastvideo)"
 
 [features]
 default = []

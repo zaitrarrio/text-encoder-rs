@@ -78,6 +78,6 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install optional client dependencies (exercised in tests)
-        run: pip install numpy jax safetensors tokenizers
+        run: pip install numpy jax safetensors "tokenizers>=0.15,<1"
       - name: Python client tests
         run: python -m unittest discover -s clients/python/tests -v

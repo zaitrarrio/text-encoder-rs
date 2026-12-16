@@ -11,7 +11,7 @@
 //!   proportional RoPE, post-norms, layer_scalar, weightless v-norm,
 //!   attention scale 1, 49 stacked states (last final-normed).
 
-use crate::backend::{AttnParams, Backend, Gate, Weight};
+use crate::backend::{Act, AttnParams, Backend, Gate, HeadNorm, Rope, Weight};
 use crate::weights::WeightSource;
 use encoder_core::{Embedding, Encoder, Error, Result};
 use std::path::Path;
@@ -39,6 +39,9 @@ pub struct Umt5Config {
     pub buckets: usize,
     pub max_distance: usize,
     pub eps: f32,
+    /// `feed_forward_proj: "relu"` (original T5, e.g. T5-11B / T5-base):
+    /// `wo(relu(wi(x)))`; otherwise the gated-gelu `wo(gelu(wi_0 x) * wi_1 x)`.
+    pub relu_ff: bool,
 }
 
 impl Umt5Config {
@@ -54,6 +57,7 @@ impl Umt5Config {
             buckets: 32,
             max_distance: 128,
             eps: 1e-6,
+            relu_ff: false,
         }
     }
     pub fn t5_xxl() -> Self {
@@ -61,6 +65,39 @@ impl Umt5Config {
             kind: EncoderKind::T5,
             vocab: 32_128,
             ..Self::xxl()
+        }
+    }
+    /// `google/byt5-small` (GLM-Image's and HunyuanVideo 1.5's glyph
+    /// encoder): bytes, gated GELU.
+    pub fn byt5_small() -> Self {
+        Self {
+            kind: EncoderKind::T5,
+            vocab: 384,
+            d_model: 1472,
+            d_kv: 64,
+            heads: 6,
+            d_ff: 3584,
+            layers: 12,
+            buckets: 32,
+            max_distance: 128,
+            eps: 1e-6,
+            relu_ff: false,
+        }
+    }
+    /// The original T5-11B encoder (Cosmos): ReLU FFN, 128 heads of 128.
+    pub fn t5_11b() -> Self {
+        Self {
+            kind: EncoderKind::T5,
+            vocab: 32_128,
+            d_model: 1024,
+            d_kv: 128,
+            heads: 128,
+            d_ff: 65_536,
+            layers: 24,
+            buckets: 32,
+            max_distance: 128,
+            eps: 1e-6,
+            relu_ff: true,
         }
     }
     pub fn from_hf_json(json: &str) -> Result<Self> {
@@ -92,6 +129,7 @@ impl Umt5Config {
                 .and_then(|x| x.as_f64())
                 .map(|x| x as f32)
                 .unwrap_or(d.eps),
+            relu_ff: v.get("feed_forward_proj").and_then(|x| x.as_str()) == Some("relu"),
         })
     }
     fn inner(&self) -> usize {
@@ -219,7 +257,7 @@ pub fn clean_prompt(p: &str) -> String {
 
 // ------------------------------------------------------------- helpers
 
-fn pad_batch(batch: &[Vec<u32>], vocab: usize) -> Result<(Vec<u32>, Vec<usize>, usize)> {
+pub(crate) fn pad_batch(batch: &[Vec<u32>], vocab: usize) -> Result<(Vec<u32>, Vec<usize>, usize)> {
     if batch.iter().any(|ids| ids.is_empty()) {
         return Err(Error::Msg("empty token sequence in batch".into()));
     }
@@ -237,23 +275,27 @@ fn pad_batch(batch: &[Vec<u32>], vocab: usize) -> Result<(Vec<u32>, Vec<usize>, 
     Ok((ids, lens, seq))
 }
 
-fn to_embeddings(rows: Vec<Vec<f32>>, lens: &[usize], dim: usize) -> Result<Vec<Embedding>> {
+pub(crate) fn to_embeddings(
+    rows: Vec<Vec<f32>>,
+    lens: &[usize],
+    dim: usize,
+) -> Result<Vec<Embedding>> {
     rows.into_iter()
         .zip(lens)
         .map(|(data, &len)| Embedding::new(len, dim, data))
         .collect()
 }
 
-struct Loader<'a, B: Backend> {
-    be: &'a B,
-    src: &'a dyn WeightSource,
+pub(crate) struct Loader<'a, B: Backend> {
+    pub(crate) be: &'a B,
+    pub(crate) src: &'a dyn WeightSource,
 }
 
 impl<B: Backend> Loader<'_, B> {
-    fn w(&self, name: &str, shape: &[usize]) -> Result<Weight<B>> {
+    pub(crate) fn w(&self, name: &str, shape: &[usize]) -> Result<Weight<B>> {
         Weight::load(self.be, self.src.get(name, shape)?)
     }
-    fn vec(&self, name: &str, n: usize) -> Result<B::Buf> {
+    pub(crate) fn vec(&self, name: &str, n: usize) -> Result<B::Buf> {
         self.be.upload(&self.src.get(name, &[n])?)
     }
     fn scalar(&self, name: &str) -> Result<f32> {
@@ -271,8 +313,10 @@ struct Umt5Layer<B: Backend> {
     o: Weight<B>,
     rel_bias: Option<B::Buf>,
     ln1: B::Buf,
+    /// `wi_0` (gated) or `wi` (ReLU FFN).
     wi_0: Weight<B>,
-    wi_1: Weight<B>,
+    /// Absent for the ReLU FFN.
+    wi_1: Option<Weight<B>>,
     wo: Weight<B>,
 }
 
@@ -311,8 +355,16 @@ impl<B: Backend> Umt5Model<B> {
                     None
                 },
                 ln1: ld.vec(&p("layer.1.layer_norm.weight"), d)?,
-                wi_0: ld.w(&p("layer.1.DenseReluDense.wi_0.weight"), &[cfg.d_ff, d])?,
-                wi_1: ld.w(&p("layer.1.DenseReluDense.wi_1.weight"), &[cfg.d_ff, d])?,
+                wi_0: if cfg.relu_ff {
+                    ld.w(&p("layer.1.DenseReluDense.wi.weight"), &[cfg.d_ff, d])?
+                } else {
+                    ld.w(&p("layer.1.DenseReluDense.wi_0.weight"), &[cfg.d_ff, d])?
+                },
+                wi_1: if cfg.relu_ff {
+                    None
+                } else {
+                    Some(ld.w(&p("layer.1.DenseReluDense.wi_1.weight"), &[cfg.d_ff, d])?)
+                },
                 wo: ld.w(&p("layer.1.DenseReluDense.wo.weight"), &[d, cfg.d_ff])?,
             });
         }
@@ -363,6 +415,7 @@ impl<B: Backend> Umt5Model<B> {
                     head_dim: c.d_kv,
                     scale: 1.0,
                     causal: false,
+                    softcap: 0.0,
                 },
                 &lens,
                 Some((rel_bias, &buckets)),
@@ -370,8 +423,10 @@ impl<B: Backend> Umt5Model<B> {
             h = be.add(&h, &be.linear(&ctx, rows, &layer.o)?)?;
             let x = be.rms(&h, rows, c.d_model, Some(&layer.ln1), c.eps)?;
             let g = be.linear(&x, rows, &layer.wi_0)?;
-            let u = be.linear(&x, rows, &layer.wi_1)?;
-            let gu = be.gate_mul(&g, &u, Gate::GeluTanh)?;
+            let gu = match &layer.wi_1 {
+                Some(wi_1) => be.gate_mul(&g, &be.linear(&x, rows, wi_1)?, Gate::GeluTanh)?,
+                None => be.act(&g, Act::Relu)?,
+            };
             h = be.add(&h, &be.linear(&gu, rows, &layer.wo)?)?;
         }
         let h = be.rms(&h, rows, c.d_model, Some(&self.final_norm), c.eps)?;
@@ -457,15 +512,17 @@ impl<B: Backend> QwenModel<B> {
             let q = be.linear(&x, rows, &layer.q)?;
             let k = be.linear(&x, rows, &layer.k)?;
             let v = be.linear(&x, rows, &layer.v)?;
-            let rope = Some((c.rope_theta, c.head_dim / 2));
+            let rope = Some(Rope::full(c.rope_theta, c.head_dim));
             let q = be.head_norm_rope(
                 &q,
                 batch.len(),
                 seq,
                 c.heads,
                 c.head_dim,
-                Some(&layer.q_norm),
-                c.eps,
+                Some(HeadNorm {
+                    w: Some(&layer.q_norm),
+                    eps: c.eps,
+                }),
                 rope,
             )?;
             let k = be.head_norm_rope(
@@ -474,8 +531,10 @@ impl<B: Backend> QwenModel<B> {
                 seq,
                 c.kv_heads,
                 c.head_dim,
-                Some(&layer.k_norm),
-                c.eps,
+                Some(HeadNorm {
+                    w: Some(&layer.k_norm),
+                    eps: c.eps,
+                }),
                 rope,
             )?;
             let ctx = be.attention(
@@ -490,6 +549,7 @@ impl<B: Backend> QwenModel<B> {
                     head_dim: c.head_dim,
                     scale: 1.0 / (c.head_dim as f32).sqrt(),
                     causal: true,
+                    softcap: 0.0,
                 },
                 &lens,
                 None,
@@ -614,15 +674,21 @@ impl<B: Backend> GemmaModel<B> {
             } else {
                 (c.local_theta, hd / 2)
             };
-            let rope = Some((theta, rotated));
+            let rope = Some(Rope {
+                theta,
+                rotated,
+                pos_div: 1.0,
+            });
             let q = be.head_norm_rope(
                 &q,
                 batch.len(),
                 seq,
                 c.heads,
                 hd,
-                Some(&layer.q_norm),
-                c.eps,
+                Some(HeadNorm {
+                    w: Some(&layer.q_norm),
+                    eps: c.eps,
+                }),
                 rope,
             )?;
             let k = be.head_norm_rope(
@@ -631,12 +697,25 @@ impl<B: Backend> GemmaModel<B> {
                 seq,
                 kvh,
                 hd,
-                Some(&layer.k_norm),
-                c.eps,
+                Some(HeadNorm {
+                    w: Some(&layer.k_norm),
+                    eps: c.eps,
+                }),
                 rope,
             )?;
             // v RMSNorm without weight, no RoPE.
-            let v = be.head_norm_rope(&v, batch.len(), seq, kvh, hd, None, c.eps, None)?;
+            let v = be.head_norm_rope(
+                &v,
+                batch.len(),
+                seq,
+                kvh,
+                hd,
+                Some(HeadNorm {
+                    w: None,
+                    eps: c.eps,
+                }),
+                None,
+            )?;
             let ctx = be.attention(
                 &q,
                 &k,
@@ -649,6 +728,7 @@ impl<B: Backend> GemmaModel<B> {
                     head_dim: hd,
                     scale: 1.0,
                     causal: true,
+                    softcap: 0.0,
                 },
                 &lens,
                 None,
@@ -686,14 +766,90 @@ impl<B: Backend> GemmaModel<B> {
 
 // ------------------------------------------------------------- wrapper
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TokenizeKind {
     /// clean_prompt + special tokens, cap 512 (UMT5/T5).
     Umt5,
     /// Prompt alone, no special tokens (Qwen/H3).
     Raw,
-    /// Strip, no special tokens (Gemma/LTX).
+    /// Strip, no special tokens (Gemma 4/LTX-2.5).
     Strip,
+    /// `prefix + prompt + suffix`, with or without the tokenizer's special
+    /// tokens (chat templates, SANA's instruction, Hunyuan's system text).
+    Template {
+        prefix: String,
+        suffix: String,
+        special: bool,
+        /// Removed from the prompt first (Flux2's Mistral drops `[IMG]`).
+        remove: Option<String>,
+    },
+    /// Gemma 3 (LTX-2): trimmed, special tokens, `bos` first exactly once.
+    Bos { bos: u32 },
+    /// ByT5 bytes: UTF-8 byte + 3, EOS 1 appended, padded with 0 to the
+    /// cap (EOS kept last on truncation). `glyph`: only the quoted spans
+    /// (HunyuanVideo 1.5's `extract_glyph_texts`); none gives no tokens.
+    Byt5 { glyph: bool },
+    /// CLIP: special tokens (BOS … EOS), truncated with `eos` kept last.
+    Clip { eos: u32 },
+}
+
+/// HunyuanVideo 1.5's `extract_glyph_texts`: the spans inside ASCII `"…"`
+/// or `“…”`, deduplicated when there are several, as `Text "a". Text "b". `.
+pub fn extract_glyph_texts(prompt: &str) -> Option<String> {
+    let mut found: Vec<String> = Vec::new();
+    let mut rest = prompt;
+    loop {
+        let ascii = rest.find('"');
+        let curly = rest.find('\u{201c}');
+        let (open, close, width) = match (ascii, curly) {
+            (Some(a), Some(c)) if c < a => (c, '\u{201d}', '\u{201c}'.len_utf8()),
+            (Some(a), _) => (a, '"', 1),
+            (None, Some(c)) => (c, '\u{201d}', '\u{201c}'.len_utf8()),
+            (None, None) => break,
+        };
+        let body = &rest[open + width..];
+        match body.find(close) {
+            Some(end) => {
+                found.push(body[..end].to_string());
+                rest = &body[end + close.len_utf8()..];
+            }
+            // Unclosed: the reference skips the opening mark and goes on.
+            None => rest = body,
+        }
+    }
+    if found.is_empty() {
+        return None;
+    }
+    if found.len() > 1 {
+        let mut uniq: Vec<String> = Vec::new();
+        for t in found {
+            if !uniq.contains(&t) {
+                uniq.push(t);
+            }
+        }
+        found = uniq;
+    }
+    let joined = found
+        .iter()
+        .map(|t| format!("Text \"{t}\""))
+        .collect::<Vec<_>>()
+        .join(". ");
+    Some(format!("{joined}. "))
+}
+
+/// Diffusers' `ByT5Tokenizer` ids for `text`, padded to `max_len`.
+pub fn byt5_ids(text: &str, max_len: usize) -> Vec<u32> {
+    let mut ids: Vec<u32> = text.bytes().map(|b| u32::from(b) + 3).collect();
+    ids.push(1);
+    if ids.len() > max_len {
+        ids.truncate(max_len);
+        if let Some(last) = ids.last_mut() {
+            *last = 1;
+        }
+    } else {
+        ids.resize(max_len, 0);
+    }
+    ids
 }
 
 /// One encoder: backend + model behind an interior mutex (one forward at
@@ -709,6 +865,11 @@ pub struct TextEncoder<B: Backend, M> {
     max_tokens: usize,
     tokenize: TokenizeKind,
     forward: ForwardFn<B, M>,
+    /// Pad every sequence to `max_tokens` with this id (Flux2).
+    pad: Option<u32>,
+    /// Return only the rows before the trailing ids equal to this one
+    /// (HunyuanVideo 1.5's glyph mask `id != 0` on an unmasked forward).
+    trim_trailing: Option<u32>,
 }
 
 impl<B: Backend, M> TextEncoder<B, M> {
@@ -732,7 +893,31 @@ impl<B: Backend, M> TextEncoder<B, M> {
             max_tokens,
             tokenize,
             forward,
+            pad: None,
+            trim_trailing: None,
         }
+    }
+
+    pub fn with_pad(mut self, pad: u32) -> Self {
+        self.pad = Some(pad);
+        self
+    }
+
+    pub fn with_trim_trailing(mut self, id: u32) -> Self {
+        self.trim_trailing = Some(id);
+        self
+    }
+
+    fn encode(&self, text: &str, special: bool) -> Result<Vec<u32>> {
+        let tokenizer = self
+            .tokenizer
+            .as_ref()
+            .ok_or_else(|| Error::Msg("encoder built without a tokenizer".into()))?;
+        Ok(tokenizer
+            .encode(text, special)
+            .map_err(|e| Error::Msg(format!("tokenize: {e}")))?
+            .get_ids()
+            .to_vec())
     }
 }
 
@@ -747,27 +932,144 @@ impl<B: Backend, M: Send> Encoder for TextEncoder<B, M> {
         self.max_tokens
     }
     fn tokenize(&self, prompt: &str) -> Result<Vec<u32>> {
-        let tokenizer = self
-            .tokenizer
-            .as_ref()
-            .ok_or_else(|| Error::Msg("encoder built without a tokenizer".into()))?;
-        let (text, special) = match self.tokenize {
-            TokenizeKind::Umt5 => (clean_prompt(prompt), true),
-            TokenizeKind::Raw => (prompt.to_string(), false),
-            TokenizeKind::Strip => (prompt.trim().to_string(), false),
+        let mut ids = match &self.tokenize {
+            TokenizeKind::Umt5 => self.encode(&clean_prompt(prompt), true)?,
+            TokenizeKind::Raw => self.encode(prompt, false)?,
+            TokenizeKind::Strip => self.encode(prompt.trim(), false)?,
+            TokenizeKind::Template {
+                prefix,
+                suffix,
+                special,
+                remove,
+            } => {
+                let prompt = match remove {
+                    Some(r) => prompt.replace(r.as_str(), ""),
+                    None => prompt.to_string(),
+                };
+                self.encode(&format!("{prefix}{prompt}{suffix}"), *special)?
+            }
+            TokenizeKind::Bos { bos } => {
+                let mut ids = self.encode(prompt.trim(), true)?;
+                if ids.first() != Some(bos) {
+                    ids.insert(0, *bos);
+                }
+                ids
+            }
+            TokenizeKind::Byt5 { glyph } => {
+                let text = if *glyph {
+                    match extract_glyph_texts(prompt) {
+                        Some(t) => t,
+                        None => return Ok(Vec::new()),
+                    }
+                } else {
+                    prompt.to_string()
+                };
+                return Ok(byt5_ids(&text, self.max_tokens));
+            }
+            TokenizeKind::Clip { eos } => {
+                let mut ids = self.encode(prompt, true)?;
+                if ids.len() > self.max_tokens {
+                    ids.truncate(self.max_tokens);
+                    if let Some(last) = ids.last_mut() {
+                        *last = *eos;
+                    }
+                }
+                ids
+            }
         };
-        let enc = tokenizer
-            .encode(text, special)
-            .map_err(|e| Error::Msg(format!("tokenize: {e}")))?;
-        let mut ids = enc.get_ids().to_vec();
         ids.truncate(self.max_tokens);
+        if let Some(pad) = self.pad {
+            if ids.is_empty() {
+                ids.push(pad);
+            }
+            ids.resize(self.max_tokens, pad);
+        }
         Ok(ids)
     }
     fn encode_batch(&self, batch: &[Vec<u32>]) -> Result<Vec<Embedding>> {
-        let model = self.model.lock().unwrap();
-        (self.forward)(&model, &self.backend, batch)
+        // An empty id list (a glyph encoder given no quoted text) is a
+        // zero-token embedding; only encoders that can produce one allow it.
+        let glyph = matches!(self.tokenize, TokenizeKind::Byt5 { glyph: true });
+        if batch.iter().any(|ids| ids.is_empty()) && !glyph {
+            return Err(Error::Msg("empty token sequence in batch".into()));
+        }
+        let live: Vec<Vec<u32>> = batch.iter().filter(|i| !i.is_empty()).cloned().collect();
+        let mut out = if live.is_empty() {
+            Vec::new()
+        } else {
+            let model = self.model.lock().unwrap_or_else(|e| e.into_inner());
+            (self.forward)(&model, &self.backend, &live)?
+        }
+        .into_iter();
+        batch
+            .iter()
+            .map(|ids| {
+                if ids.is_empty() {
+                    return Embedding::new(0, self.dim, Vec::new());
+                }
+                let mut e = out
+                    .next()
+                    .ok_or_else(|| Error::Msg("forward returned too few embeddings".into()))?;
+                if let Some(t) = self.trim_trailing {
+                    let keep = ids.len() - ids.iter().rev().take_while(|&&x| x == t).count();
+                    let keep = keep.min(e.tokens);
+                    e = Embedding::new(keep, e.dim, e.data[..keep * e.dim].to_vec())?;
+                }
+                Ok(e)
+            })
+            .collect()
     }
 }
+
+/// Load a `tokenizer.json`; `added` special tokens are appended in order
+/// and must land at `first_id`, `first_id + 1`, … (what transformers does
+/// with `additional_special_tokens` missing from the file: H3's markers).
+pub fn load_tokenizer_with_added(
+    path: &Path,
+    added: &[&str],
+    first_id: u32,
+) -> Result<tokenizers::Tokenizer> {
+    let mut tok = load_tokenizer(path)?;
+    let missing: Vec<&str> = added
+        .iter()
+        .copied()
+        .filter(|t| tok.token_to_id(t).is_none())
+        .collect();
+    if !missing.is_empty() {
+        tok.add_special_tokens(
+            missing
+                .iter()
+                .map(|t| tokenizers::AddedToken::from(*t, true))
+                .collect::<Vec<_>>(),
+        )
+        .map_err(|e| Error::Msg(format!("add H3 tokens: {e}")))?;
+    }
+    for (i, t) in added.iter().enumerate() {
+        let want = first_id + i as u32;
+        if tok.token_to_id(t) != Some(want) {
+            return Err(Error::Msg(format!(
+                "tokenizer {}: {t:?} is id {:?}, expected {want}",
+                path.display(),
+                tok.token_to_id(t)
+            )));
+        }
+    }
+    Ok(tok)
+}
+
+/// MiniMax-H3's dialogue / lyrics markers: in `tokenizer_config.json`'s
+/// `additional_special_tokens` but not in `tokenizer.json`, so transformers
+/// appends them at 151669..=151675.
+pub const H3_ADDED_TOKENS: [&str; 7] = [
+    "<d>",
+    "</d>",
+    "<|cutoff|>",
+    "<|lyrics_start|>",
+    "<|lyrics_end|>",
+    "<|caption_start|>",
+    "<|caption_end|>",
+];
+pub const H3_FIRST_ADDED_ID: u32 = 151_669;
 
 pub fn load_tokenizer(path: &Path) -> Result<tokenizers::Tokenizer> {
     tokenizers::Tokenizer::from_file(path)
@@ -817,6 +1119,21 @@ mod tests {
     }
 
     #[test]
+    fn glyphs_and_byt5_ids_match_hunyuan15() {
+        assert_eq!(extract_glyph_texts("no quotes"), None);
+        assert_eq!(
+            extract_glyph_texts("a sign \"OPEN\" and \u{201c}Café\u{201d} and \"OPEN\"").unwrap(),
+            "Text \"OPEN\". Text \"Café\". "
+        );
+        assert_eq!(
+            extract_glyph_texts(r#"just "one""#).unwrap(),
+            "Text \"one\". "
+        );
+        assert_eq!(byt5_ids("ab", 5), vec![100, 101, 1, 0, 0]);
+        assert_eq!(byt5_ids("abcdef", 4), vec![100, 101, 102, 1]);
+    }
+
+    #[test]
     fn clean_prompt_matches_fastwan() {
         assert_eq!(clean_prompt("  a &amp;  b\n&lt;fox&gt; "), "a & b <fox>");
     }
@@ -851,6 +1168,7 @@ mod tests {
             buckets: 32,
             max_distance: 128,
             eps: 1e-6,
+            relu_ff: false,
         };
         let (d, inner) = (cfg.d_model, cfg.inner());
         let mut seed = 42u64;
@@ -929,6 +1247,7 @@ mod tests {
         assert_eq!(single[0].data, again[0].data);
         assert!(enc.encode_batch(&[]).unwrap().is_empty());
         assert!(enc.encode_batch(&[vec![]]).is_err());
+        assert_eq!(enc.tokenize.clone(), TokenizeKind::Umt5);
         assert!(enc.encode_batch(&[vec![10_000]]).is_err());
     }
 
