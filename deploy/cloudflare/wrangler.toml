@@ -30,3 +30,7 @@ routes = [
 # ORIGIN_BYT5_SMALL_GLYPH = "https://<byt5-small-glyph deployment>"
 # ORIGIN_CLIP_L = "https://<clip-l deployment>"
 # ORIGIN_CLIP_L_POOLED = "https://<clip-l-pooled deployment>"
+# ORIGIN_CLIP_L_SD3 = "https://<clip-l-sd3 deployment>"
+# ORIGIN_CLIP_G_SD3 = "https://<clip-g-sd3 deployment>"
+# ORIGIN_OPENCLIP_H14 = "https://<openclip-h14 deployment>"
+# ORIGIN_T5_BASE = "https://<t5-base deployment>"

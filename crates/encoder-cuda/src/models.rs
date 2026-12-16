@@ -84,6 +84,22 @@ impl Umt5Config {
             relu_ff: false,
         }
     }
+    /// `t5-base` (Stable Audio Open's conditioner): ReLU FFN.
+    pub fn t5_base() -> Self {
+        Self {
+            kind: EncoderKind::T5,
+            vocab: 32_128,
+            d_model: 768,
+            d_kv: 64,
+            heads: 12,
+            d_ff: 3072,
+            layers: 12,
+            buckets: 32,
+            max_distance: 128,
+            eps: 1e-6,
+            relu_ff: true,
+        }
+    }
     /// The original T5-11B encoder (Cosmos): ReLU FFN, 128 heads of 128.
     pub fn t5_11b() -> Self {
         Self {
@@ -791,6 +807,27 @@ pub enum TokenizeKind {
     Byt5 { glyph: bool },
     /// CLIP: special tokens (BOS … EOS), truncated with `eos` kept last.
     Clip { eos: u32 },
+    /// open_clip's `SimpleTokenizer` packing (MMAudio): whitespace
+    /// collapsed and lowercased, the BPE without special tokens between
+    /// `sot` and `eot`, truncated with `eot` kept last, padded with 0 to the
+    /// cap (every position is encoded).
+    OpenClip { sot: u32, eot: u32 },
+}
+
+/// open_clip's packing: `sot`, the BPE (any `sot` / `eot` in it dropped),
+/// `eot`, truncated to `cap` with `eot` last, padded with 0.
+pub fn open_clip_pack(bpe: &[u32], sot: u32, eot: u32, cap: usize) -> Vec<u32> {
+    let mut ids = vec![sot];
+    ids.extend(bpe.iter().copied().filter(|&t| t != sot && t != eot));
+    ids.push(eot);
+    if ids.len() > cap {
+        ids.truncate(cap);
+        if let Some(last) = ids.last_mut() {
+            *last = eot;
+        }
+    }
+    ids.resize(cap, 0);
+    ids
 }
 
 /// HunyuanVideo 1.5's `extract_glyph_texts`: the spans inside ASCII `"…"`
@@ -966,6 +1003,15 @@ impl<B: Backend, M: Send> Encoder for TextEncoder<B, M> {
                 };
                 return Ok(byt5_ids(&text, self.max_tokens));
             }
+            TokenizeKind::OpenClip { sot, eot } => {
+                let cleaned = prompt
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .to_lowercase();
+                let bpe = self.encode(&cleaned, false)?;
+                return Ok(open_clip_pack(&bpe, *sot, *eot, self.max_tokens));
+            }
             TokenizeKind::Clip { eos } => {
                 let mut ids = self.encode(prompt, true)?;
                 if ids.len() > self.max_tokens {
@@ -1019,6 +1065,23 @@ impl<B: Backend, M: Send> Encoder for TextEncoder<B, M> {
             })
             .collect()
     }
+}
+
+/// The pad token a `transformers` tokenizer declares beside its
+/// `tokenizer.json` (`tokenizer_config.json`, else `special_tokens_map.json`;
+/// a string or `{content}`), as an id of `tok`. SD3's two CLIP tokenizers
+/// differ here (`<|endoftext|>` and `!`), and their padding is encoded.
+pub fn declared_pad_id(tok: &tokenizers::Tokenizer, tokenizer_path: &Path) -> Option<u32> {
+    let dir = tokenizer_path.parent()?;
+    ["tokenizer_config.json", "special_tokens_map.json"]
+        .iter()
+        .filter_map(|f| std::fs::read_to_string(dir.join(f)).ok())
+        .filter_map(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .find_map(|v| {
+            let p = v.get("pad_token")?;
+            let text = p.as_str().or_else(|| p.get("content")?.as_str())?;
+            tok.token_to_id(text)
+        })
 }
 
 /// Load a `tokenizer.json`; `added` special tokens are appended in order
@@ -1116,6 +1179,18 @@ mod tests {
         assert_eq!([b(0), b(1), b(7), b(-1), b(-7)], [0, 17, 23, 1, 7]);
         assert_eq!([b(8), b(-8), b(127), b(-200)], [24, 8, 31, 15]);
         assert_eq!([b(500), b(13), b(-60)], [31, 25, 13]);
+    }
+
+    #[test]
+    fn open_clip_packing_matches_mmaudio() {
+        assert_eq!(
+            open_clip_pack(&[5, 6], 49406, 49407, 6),
+            vec![49406, 5, 6, 49407, 0, 0]
+        );
+        assert_eq!(
+            open_clip_pack(&[49406, 1, 2, 3, 4, 5], 49406, 49407, 4),
+            vec![49406, 1, 2, 49407]
+        );
     }
 
     #[test]

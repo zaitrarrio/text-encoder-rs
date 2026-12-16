@@ -34,6 +34,10 @@ const ROUTES = {
   "byt5-small-glyph": "ORIGIN_BYT5_SMALL_GLYPH",
   "clip-l": "ORIGIN_CLIP_L",
   "clip-l-pooled": "ORIGIN_CLIP_L_POOLED",
+  "clip-l-sd3": "ORIGIN_CLIP_L_SD3",
+  "clip-g-sd3": "ORIGIN_CLIP_G_SD3",
+  "openclip-h14": "ORIGIN_OPENCLIP_H14",
+  "t5-base": "ORIGIN_T5_BASE",
 };
 
 // Kept in step with encoder_cuda::PRESETS (a test there checks it).
@@ -76,6 +80,14 @@ const REGISTRY = [
     models: ["fastvideo-rs (Stable Audio fallback)"] },
   { encoder_id: "clip-l-pooled@v1", path: "/clip-l-pooled", dim: 768, max_tokens: 77,
     models: ["fastvideo-rs (Flux", "Kandinsky 5)"] },
+  { encoder_id: "clip-l-sd3@v1", path: "/clip-l-sd3", dim: 768, max_tokens: 77,
+    models: ["fastvideo-rs (SD3.5)"] },
+  { encoder_id: "clip-g-sd3@v1", path: "/clip-g-sd3", dim: 1280, max_tokens: 77,
+    models: ["fastvideo-rs (SD3.5)"] },
+  { encoder_id: "openclip-h14@v1", path: "/openclip-h14", dim: 1024, max_tokens: 77,
+    models: ["fastvideo-rs (MMAudio)"] },
+  { encoder_id: "t5-base@v1", path: "/t5-base", dim: 768, max_tokens: 128,
+    models: ["fastvideo-rs (Stable Audio Open)"] },
 ];
 
 function json(body, status = 200) {
