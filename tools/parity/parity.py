@@ -389,12 +389,12 @@ def clean_prompt(p):
 
 
 @torch.no_grad()
-def ref_umt5(model_dir, tok, prompts):
+def ref_umt5(model_dir, tok, prompts, dtype=None):
     """Wan / LTX-1 / Flux: cleaned prompt with </s>, 512 cap, final-normed rows."""
     import transformers
     cfg = transformers.AutoConfig.from_pretrained(model_dir)
     cls = transformers.UMT5EncoderModel if cfg.model_type == "umt5" else transformers.T5EncoderModel
-    m = cls.from_pretrained(model_dir, torch_dtype=torch.float32).to(DEV).eval()
+    m = cls.from_pretrained(model_dir, torch_dtype=dtype or torch.float32).to(DEV).eval()
     outs = []
     for p in prompts:
         ids = enc(tok, clean_prompt(p), True)[:512]
@@ -480,7 +480,7 @@ def ref_open_clip(path, tok, prompts):
     return outs
 
 
-BAND = ("gemma3", "qwen3vl_h3", "gemma4", "lingbot", "qwen25", "zimage", "flux2_qwen", "flux2_mistral",
+BAND = ("umt5", "gemma3", "qwen3vl_h3", "gemma4", "lingbot", "qwen25", "zimage", "flux2_qwen", "flux2_mistral",
         "sana", "h3_8b", "clip_hidden", "clip_pooled", "clip_sd3")
 
 
@@ -491,7 +491,7 @@ def reference(ref, model, tok_path, prompts, dtype=None):
     if ref == "h3_8b":
         return ref_h3_8b(model, tok, prompts, dtype)
     if ref == "umt5":
-        return ref_umt5(model, tok, prompts)
+        return ref_umt5(model, tok, prompts, dtype)
     if ref in ("t5", "byt5", "byt5_glyph"):
         return ref_t5(model, tok, prompts, ref)
     if ref.startswith("clip"):
