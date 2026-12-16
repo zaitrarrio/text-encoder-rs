@@ -14,13 +14,18 @@
 #              already has the ~1 GB of CUDA libraries for this image.
 #              The hash tag is fastvideo's content hash of their shared
 #              base (scripts/ci/base-images.sh); bump BASE_CUDA_IMAGE
-#              when they publish a new one. We add only curl/tar, the
-#              encoder user, binary, cubins, entrypoint.
-#   builder    Ubuntu 22.04 (glibc must match the runtime base) +
-#              NVIDIA apt CUDA 13.4 nvcc/NVRTC at fastvideo's exact pins
-#              + Rust + sccache/mold at fastvideo's pins; dependency
-#              build cached separately from app source, then the real
-#              build + parallel AOT cubins (scripts/build-cubins.sh).
+#              when they publish a new one. We add only static curl
+#              and weights-rs (tools stage), the encoder user, binary,
+#              cubins, entrypoint: no apt step in the runtime.
+#   tools      static curl + weights-rs, downloaded by ADD --checksum and
+#              checked again after extraction.
+#   builder    FROM fastvideo's build-base (Ubuntu 22.04, glibc matching
+#              the runtime base, CUDA 13.4 nvcc/NVRTC, Rust, sccache, mold
+#              at fastvideo's pins); dependency build cached separately
+#              from app source, then the real build + parallel AOT cubins
+#              (scripts/build-cubins.sh).
+#
+# No stage runs apt or pulls from Docker Hub: every base is on GHCR.
 #
 # CUDA matches the fastvideo models: 13.4 (cuBLAS 13.8; a 13.0 image
 # aborted cudarc on cuBLAS symbols).
@@ -28,43 +33,17 @@
 # panics on nvcc 13.4 ("Unsupported cuda toolkit version", table tops
 # out at 13.0); fastvideo pins the same value in every CUDA build.
 ARG BASE_CUDA_IMAGE=ghcr.io/zaitrarrio/fastvideo-rs-runtime:base-cuda-457e01fbacc4e05c
+# fastvideo's build image (docker/build-base.Dockerfile there, public), at the
+# tag fastvideo pins (scripts/dev/build-pod.sh BASE_IMAGE_TAG).
+ARG BUILD_BASE_IMAGE=ghcr.io/zaitrarrio/fastvideo-rs-build-base:bb-d124c1066ca42695
 
-# ---- builder: toolchain + deps (cached) + app + AOT cubins ----
-FROM ubuntu:22.04 AS builder
-ARG DEBIAN_FRONTEND=noninteractive
-# sccache/mold: same versions + sha256 as fastvideo's build-base image.
-ARG SCCACHE_VERSION=0.18.0
-ARG SCCACHE_SHA256=45f1447fbe231e3037bde351ef70677dd212216c8d62ae7ca409fecc4d6acc89
-ARG MOLD_VERSION=3.0.0
-ARG MOLD_SHA256=6c90d4a474c7c0409dfb575be03a5345878ac14fdba18de8b40fa58c60121189
-ENV CUDA_HOME=/usr/local/cuda-13.4 \
-    CUDARC_CUDA_VERSION=13000 \
-    RUSTC_WRAPPER=/usr/local/bin/sccache \
-    SCCACHE_DIR=/sccache \
-    RUSTFLAGS="-C link-arg=-fuse-ld=mold" \
-    PATH=/root/.cargo/bin:/usr/local/cuda-13.4/bin:${PATH}
-# CUDA 13.4 nvcc/NVRTC at fastvideo's exact apt pins (cuda-13.pins).
-RUN apt-get update \
- && apt-get install -y --no-install-recommends \
-      build-essential pkg-config libssl-dev ca-certificates curl git wget \
- && wget -q https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2204/x86_64/cuda-keyring_1.1-1_all.deb \
- && dpkg -i cuda-keyring_1.1-1_all.deb && rm cuda-keyring_1.1-1_all.deb \
- && apt-get update \
- && apt-get install -y --no-install-recommends --allow-downgrades \
-      cuda-nvcc-13-4=13.4.92-1 cuda-nvrtc-13-4=13.4.92-1 \
-      cuda-nvrtc-dev-13-4=13.4.92-1 cuda-driver-dev-13-4 cuda-cudart-dev-13-4 \
- && rm -rf /var/lib/apt/lists/* \
- && curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
-      | sh -s -- -y --profile minimal --default-toolchain stable \
- && cd /tmp \
- && curl -fsSL -o sccache.tgz "https://github.com/mozilla/sccache/releases/download/v${SCCACHE_VERSION}/sccache-v${SCCACHE_VERSION}-x86_64-unknown-linux-musl.tar.gz" \
- && echo "${SCCACHE_SHA256}  sccache.tgz" | sha256sum -c - \
- && tar -xzf sccache.tgz --strip-components=1 -C /usr/local/bin "sccache-v${SCCACHE_VERSION}-x86_64-unknown-linux-musl/sccache" \
- && curl -fsSL -o mold.tgz "https://github.com/rui314/mold/releases/download/v${MOLD_VERSION}/mold-${MOLD_VERSION}-x86_64-linux.tar.gz" \
- && echo "${MOLD_SHA256}  mold.tgz" | sha256sum -c - \
- && tar -xzf mold.tgz --strip-components=1 -C /usr/local \
- && rm -f sccache.tgz mold.tgz \
- && sccache --version && mold --version && nvcc --version | tail -1
+# ---- builder: fastvideo's build-base + deps (cached) + app + AOT cubins ----
+# build-base already holds the CUDA 13.4 nvcc / NVRTC (cuda-13.pins), Rust
+# (RUSTUP_TOOLCHAIN), sccache, mold, curl and xz: nothing is installed here.
+FROM ${BUILD_BASE_IMAGE} AS builder
+ENV RUSTFLAGS="-C link-arg=-fuse-ld=mold" \
+    SCCACHE_DIR=/sccache
+RUN nvcc --version | tail -1 && cargo --version && mold --version && sccache --version
 WORKDIR /build
 # Dependencies first: manifests + stub sources, so this layer only
 # rebuilds when Cargo.toml/Cargo.lock change, not on encoder edits.
@@ -78,14 +57,14 @@ RUN for c in encoder-core encoder-client encoder-cuda encoder-tpu; do \
       mkdir -p crates/$c/src && echo '' > crates/$c/src/lib.rs; done \
  && mkdir -p crates/encoder-server/src \
  && echo 'fn main() {}' > crates/encoder-server/src/main.rs
-RUN --mount=type=cache,target=/root/.cargo/registry \
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/build/target \
     --mount=type=cache,target=/sccache \
     cargo build --release -p encoder-server --features cuda || true
 # Real source; touch so cargo rebuilds workspace crates, deps stay cached.
 COPY crates ./crates
 COPY scripts/build-cubins.sh ./scripts/build-cubins.sh
-RUN --mount=type=cache,target=/root/.cargo/registry \
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/build/target \
     --mount=type=cache,target=/sccache \
     find crates -name '*.rs' -exec touch {} + \
@@ -93,25 +72,38 @@ RUN --mount=type=cache,target=/root/.cargo/registry \
  && cp target/release/text-encoder-server /usr/local/bin/text-encoder-server \
  && sh scripts/build-cubins.sh /usr/local/share/text-encoder/kernels
 
+# ---- tools: static binaries for the runtime, checksum-pinned ----
+# The runtime base has no curl and gets no apt step: curl (stunnel/
+# static-curl, the musl build: no shared libraries) and weights-rs come
+# from their releases, each archive and binary checked against its SHA-256.
+FROM ${BUILD_BASE_IMAGE} AS tools
+ARG CURL_VERSION=8.24.0
+# The two ADD checksums are literals (archive: GitHub's asset digest; weights:
+# the release's .sha256); CURL_SHA256 is the release notes' binary checksum.
+ARG CURL_SHA256=1163713151c5c50a9c0bca1dfc3d9a1789d84fd99177ef81c94fbc6a1b1a885c
+ARG WEIGHTS_VERSION=v0.4.0
+ADD --checksum=sha256:baedef270fcafd7aa5cbf45a53848ac50d8ad26478a205bc1eb5c0c79155b7a6 \
+    https://github.com/stunnel/static-curl/releases/download/${CURL_VERSION}/curl-linux-x86_64-musl-${CURL_VERSION}.tar.xz \
+    /tmp/curl.tar.xz
+ADD --checksum=sha256:e8fb430539017a4503757de58ce04732d0ab9f64bd8f002a9cf31e44c1101cc4 \
+    https://github.com/zaitrarrio/weights-rs/releases/download/${WEIGHTS_VERSION}/weights-x86_64-linux \
+    /out/weights
+RUN mkdir /tmp/curl && tar -xJf /tmp/curl.tar.xz -C /tmp/curl \
+ && find /tmp/curl -type f -name curl -exec cp {} /out/curl \; \
+ && echo "${CURL_SHA256}  /out/curl" | sha256sum -c - \
+ && chmod 0755 /out/curl /out/weights \
+ && /out/curl --version | head -1
+
 # ---- runtime: fastvideo shared base-cuda + binary + cubins ----
+# No package manager runs here: every layer is a COPY or a user / dir set-up.
 FROM ${BASE_CUDA_IMAGE} AS runtime
-RUN apt-get update \
- && apt-get install -y --no-install-recommends curl tar \
- && rm -rf /var/lib/apt/lists/* \
- && useradd --system --uid 10001 --create-home encoder \
+RUN useradd --system --uid 10001 --create-home encoder \
  && mkdir -p /models /usr/local/share/text-encoder/kernels \
  && chown encoder:encoder /models
+COPY --from=tools /out/curl /out/weights /usr/local/bin/
 COPY --from=builder /usr/local/bin/text-encoder-server /usr/local/bin/text-encoder-server
 COPY --from=builder /usr/local/share/text-encoder/kernels /usr/local/share/text-encoder/kernels
-# weights-rs: the entrypoint's WEIGHTS_PLAN_URL fetch (static binary).
-ARG WEIGHTS_VERSION=v0.4.0
-ARG WEIGHTS_SHA256=e8fb430539017a4503757de58ce04732d0ab9f64bd8f002a9cf31e44c1101cc4
-RUN curl -fsSL -o /usr/local/bin/weights \
-      "https://github.com/zaitrarrio/weights-rs/releases/download/${WEIGHTS_VERSION}/weights-x86_64-linux" \
- && echo "${WEIGHTS_SHA256}  /usr/local/bin/weights" | sha256sum -c - \
- && chmod +x /usr/local/bin/weights
-COPY deploy/entrypoint.sh /usr/local/bin/entrypoint.sh
-RUN chmod +x /usr/local/bin/entrypoint.sh
+COPY --chmod=0755 deploy/entrypoint.sh /usr/local/bin/entrypoint.sh
 USER encoder
 # Weights are NOT baked in (~11 GB for UMT5-XXL bf16). Mount a volume at
 # /models containing the safetensors + tokenizer, or set MODEL_URL to a
@@ -119,6 +111,7 @@ USER encoder
 # PORT_HEALTH / HEALTH_CHECK_PATH: RunPod load-balancing endpoints probe
 # GET /ping on PORT_HEALTH (the server answers it on PORT).
 ENV PORT=8790 \
+    CURL_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt \
     PORT_HEALTH=8790 \
     BACKEND=cuda \
     DEVICE=cuda \

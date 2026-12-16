@@ -1,41 +1,89 @@
-# Builds and pushes the CUDA image to GHCR on manual dispatch:
-#   ghcr.io/zaitrarrio/text-encoder-rs:cuda (+ :cuda-<sha>)
-# One image for every GPU: AOT cubins for sm_80/86/89/90/120 ship inside
-# it, NVRTC covers unknown SMs. Runtime sits on fastvideo's published
-# shared base-cuda layer (fastvideo-rs-runtime:base-cuda-<hash>, public),
-# so no base layer is built or pushed here. First-dispatch check: the
-# base package is public (anonymous pull verified), so packages:read on
-# this repo's token is belt-and-braces, not a requirement.
+# Builds the CUDA image, ghcr.io/zaitrarrio/text-encoder-rs:
+#   push to main     -> build, push :cuda and :cuda-<sha>
+#   pull request     -> build only (nothing pushed), when the image's inputs change
+#   manual dispatch  -> build, push :cuda-<sha> (and :cuda from main)
+# One image for every GPU and every encoder: AOT cubins for
+# sm_80/86/89/90/120 inside, NVRTC for unknown SMs, no weights (workers
+# fetch them at boot). Every base is on GHCR (fastvideo's build-base and
+# runtime base-cuda, both public) and buildx uses the runner's own engine,
+# so nothing is pulled from Docker Hub and no stage runs apt. RunPod
+# endpoints stay pinned to a :cuda-<sha> tag until moved
+# (deploy/runpod/serverless.py).
 name: Publish images
 
 on:
+  push:
+    branches: [main]
+    paths: &inputs
+      - "Dockerfile.cuda"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/**"
+      - "scripts/build-cubins.sh"
+      - "deploy/entrypoint.sh"
+      - ".github/workflows/publish-images.yml"
+  pull_request:
+    paths: *inputs
   workflow_dispatch:
 
 permissions:
   contents: read
-  packages: write  # push :cuda; also covers pulling the fastvideo base
+  packages: write
+
+concurrency:
+  group: publish-images-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  IMAGE: ghcr.io/zaitrarrio/text-encoder-rs
 
 jobs:
   cuda:
     name: CUDA image
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+      - name: Tags
+        id: tags
+        run: |
+          push=false
+          tags="$IMAGE:cuda-${GITHUB_SHA}"
+          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+            push=true
+            if [ "$GITHUB_REF" = refs/heads/main ]; then tags="$tags,$IMAGE:cuda"; fi
+          fi
+          echo "push=$push" >> "$GITHUB_OUTPUT"
+          echo "tags=$tags" >> "$GITHUB_OUTPUT"
+          echo "pushing=$push tags=$tags"
+      # The runner's engine: no moby/buildkit pull from Docker Hub.
       - uses: docker/setup-buildx-action@v3
+        with:
+          driver: docker
       - uses: docker/login-action@v3
+        if: steps.tags.outputs.push == 'true'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build and push cuda image
+      - name: Build${{ steps.tags.outputs.push == 'true' && ' and push' || '' }}
         uses: docker/build-push-action@v6
         with:
           context: .
           file: Dockerfile.cuda
           target: runtime
-          push: true
-          tags: |
-            ghcr.io/zaitrarrio/text-encoder-rs:cuda
-            ghcr.io/zaitrarrio/text-encoder-rs:cuda-${{ github.sha }}
-          cache-from: type=gha,scope=cuda
-          cache-to: type=gha,mode=max,scope=cuda
+          load: true
+          push: ${{ steps.tags.outputs.push == 'true' }}
+          tags: ${{ steps.tags.outputs.tags }}
+      - name: Smoke test (no GPU)
+        run: |
+          img="$IMAGE:cuda-${GITHUB_SHA}"
+          docker run --rm --entrypoint curl "$img" --version | head -1
+          docker run --rm --entrypoint weights "$img" --version
+          docker run --rm --entrypoint sh "$img" -c 'test -x /usr/local/bin/text-encoder-server && ls /usr/local/share/text-encoder/kernels'
+          # The mock backend answers without a GPU or weights.
+          docker run -d --name enc -p 18790:8790 -e BACKEND=mock "$img"
+          for i in $(seq 30); do curl -fsS localhost:18790/ping && break; sleep 1; done
+          curl -fsS localhost:18790/v1/encoders | head -c 300; echo
+          docker rm -f enc
+          docker image inspect "$img" --format 'size {{.Size}} bytes'

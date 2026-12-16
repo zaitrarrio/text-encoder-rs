@@ -28,7 +28,14 @@ Local dev / CPU-only: `docker compose up --build` (Redis + `:cpu` image,
 mock backend by default). The `:cpu` image also runs the CPU reference with
 `BACKEND=cpu` if you have weights and patience.
 
-Images are placeholders until published. Build and push manually:
+The CUDA image is built by `.github/workflows/publish-images.yml`: every
+push to `main` that touches its inputs (the crates, `Cargo.*`,
+`Dockerfile.cuda`, `scripts/build-cubins.sh`, `deploy/entrypoint.sh`)
+builds, smoke-tests and pushes `:cuda-<sha>` and `:cuda`; a pull request
+touching them builds and smoke-tests without pushing; a manual dispatch
+pushes `:cuda-<sha>` (and `:cuda` from `main`). The RunPod endpoints stay
+on the `:cuda-<sha>` they were created with until moved. The cpu and tpu
+images are not published. By hand:
 
 ```bash
 docker build -f Dockerfile.cpu  -t ghcr.io/zaitrarrio/text-encoder-rs:cpu  .
@@ -52,13 +59,17 @@ the PJRT toolchain and compiles in its Dockerfile.
   Identical layer digests to every fastvideo serve/runtime image: a node
   that pulled one already has the ~1 GB CUDA libraries. Bump
   `BASE_CUDA_IMAGE` in `Dockerfile.cuda` when fastvideo publishes a new
-  base hash. We add only curl/tar, the encoder user, binary, cubins,
-  entrypoint. No base layer is built or pushed by this repo.
-- **`builder`** — Ubuntu 22.04 (glibc matches the runtime base) + NVIDIA
-  apt CUDA 13.4 nvcc/NVRTC at fastvideo's exact pins + Rust, with
-  **sccache + mold** at fastvideo's pins (`RUSTC_WRAPPER=sccache`,
-  `-fuse-ld=mold`, sccache dir on a cache mount; builder-only, local dev
-  builds untouched). Dependencies build in their own layer (manifests +
+  base hash. We add only static curl and weights-rs (from `tools`), the
+  encoder user, binary, cubins, entrypoint: no package manager runs in
+  this stage. No base layer is built or pushed by this repo.
+- **`tools`** — static curl (stunnel/static-curl, musl) and weights-rs,
+  fetched with `ADD --checksum` and checked again after extraction.
+- **`builder`** — `FROM` fastvideo's build-base
+  (`ghcr.io/zaitrarrio/fastvideo-rs-build-base:bb-<hash>`, public; bump
+  `BUILD_BASE_IMAGE` with fastvideo's pin): Ubuntu 22.04 (glibc matches
+  the runtime base), CUDA 13.4 nvcc/NVRTC, Rust, **sccache + mold** at
+  fastvideo's pins, installed there, so this repo's build runs no apt and
+  pulls nothing from Docker Hub. Dependencies build in their own layer (manifests +
   stub sources) so app edits don't rebuild crates.io deps; then the real
   build, then AOT kernel cubins compiled **in parallel** across SMs.
 
