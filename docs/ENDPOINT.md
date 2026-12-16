@@ -25,6 +25,10 @@ autoscaling), so a busy Wan fleet never queues behind LTX or H3.
 | `/byt5-small-glyph` | `byt5-small-glyph@v1` (quoted text, rows id != 0; may be 0 rows) | 1472 | fastvideo-rs (HunyuanVideo 1.5) | CPU reference tested (tiny), parity gate open |
 | `/clip-l` | `clip-l@v1` (CLIP-L/14 text, final-LN hidden) | 768 | fastvideo-rs | CPU reference tested (tiny), parity gate open |
 | `/clip-l-pooled` | `clip-l-pooled@v1` (CLIP-L/14, pooled at EOS: 1 row) | 768 | fastvideo-rs (Flux, Kandinsky 5) | CPU reference tested (tiny), parity gate open |
+| `/clip-l-sd3` | `clip-l-sd3@v1` (CLIP-L/14, hidden_states[-2] x 77 + projected pooled row) | 768 | fastvideo-rs (SD3.5) | CPU reference tested (tiny), parity gate open |
+| `/clip-g-sd3` | `clip-g-sd3@v1` (OpenCLIP bigG/14, hidden_states[-2] x 77 + projected pooled row) | 1280 | fastvideo-rs (SD3.5) | CPU reference tested (tiny), parity gate open |
+| `/openclip-h14` | `openclip-h14@v1` (open_clip ViT-H-14 text (DFN5B), 77 unit-norm rows) | 1024 | fastvideo-rs (MMAudio) | CPU reference tested (tiny), parity gate open |
+| `/t5-base` | `t5-base@v1` (T5-base, ReLU FFN) | 768 | fastvideo-rs (Stable Audio Open) | CPU reference tested (tiny), parity gate open |
 
 Every path is one `ENCODER_KIND` of the same server binary
 (`encoder_cuda::PRESETS`; `ENCODER_ID` alone picks it): the id fixes the
@@ -36,10 +40,20 @@ prompt` without a chat template; ByT5 runs unmasked). Fixing one there
 means a new `@v2` here. One deliberate difference: Qwen 2.5's q / k / v
 biases are loaded (fastvideo-rs drops them).
 
-Not served: GLM-Image's autoregressive GLM (a generator, not an
-encoder), CLIP-G (no consumer), Stable Audio's T5 (any T5 config works
-through `/t5-*` kinds with its `config.json`), h3-rs's vision tower and
-ltx-rs's connectors (model-side, after the encoder).
+SD3.5's two CLIP paths return 78 rows: rows 0–76 are the penultimate
+layer's states of the 77 padded positions (each tokenizer's own pad
+token, encoded: no attention mask), row 77 the projected pooled vector;
+the consumer joins CLIP-L ‖ CLIP-G along channels and the two pooled
+rows into its 2048-wide vector, as diffusers does. `/t5-base` serves
+Stable Audio Open's conditioner as released (fastvideo-rs currently
+loads it with a T5-11B config, which cannot read T5-base weights).
+
+Not served: GLM-Image's autoregressive GLM (in fastvideo-rs its output
+is discarded and it is fed ByT5 ids), Cosmos 3's text tower (part of its
+DiT), h3-rs's vision tower and ltx-rs's connectors (model-side, after
+the encoder). DreamX, MatrixGame and LingBot-World (UMT5) and GameCraft
+and HY-World (Qwen2.5-VL-7B + ByT5) currently feed zeros in fastvideo-rs;
+their encoders are already served here.
 
 Embeddings are **not interchangeable across paths** — each DiT family
 expects its own encoder's space. The path is the contract.

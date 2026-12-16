@@ -87,6 +87,10 @@ pub struct DecoderConfig {
     /// `proj(xn) + up(silu(down(xn)))`, `xn = RMSNorm(x; norm.weight)`,
     /// `(bottleneck, out)` widths.
     pub adapter: Option<(usize, usize)>,
+    /// Whether tap `layers` is the final-normed output (HF's last
+    /// `hidden_states`); false: the last layer's raw residual (the
+    /// recovered H3 8B ships no final norm).
+    pub final_norm: bool,
 }
 
 impl DecoderConfig {
@@ -185,6 +189,7 @@ fn qwen(
         rows: Rows::Real,
         lora: None,
         adapter: None,
+        final_norm: true,
     }
 }
 
@@ -227,6 +232,7 @@ impl DecoderConfig {
             rows: Rows::Real,
             lora: None,
             adapter: None,
+            final_norm: true,
         }
     }
 
@@ -261,6 +267,7 @@ impl DecoderConfig {
             },
             lora: None,
             adapter: None,
+            final_norm: true,
         }
     }
 
@@ -337,6 +344,7 @@ impl DecoderConfig {
             scale: 1.0,
         });
         c.adapter = Some((256, 5120));
+        c.final_norm = false;
         c
     }
 }
@@ -523,7 +531,7 @@ impl<B: Backend> DecoderModel<B> {
                 down: lin("mlp.down_proj", h, cfg.intermediate)?,
             });
         }
-        let final_norm = if run == cfg.layers() {
+        let final_norm = if run == cfg.layers() && cfg.final_norm {
             Some(norm(&cfg.key("norm.weight"), h)?)
         } else {
             None
@@ -636,7 +644,7 @@ impl<B: Backend> DecoderModel<B> {
             }
             h = be.add(&h, &ff)?;
             let tap = li + 1;
-            if c.taps.contains(&tap) && tap != c.layers() {
+            if c.taps.contains(&tap) && (tap != c.layers() || !c.final_norm) {
                 states.push(h.clone());
             }
         }
@@ -947,11 +955,11 @@ mod tests {
                 }
                 hs[i].iter_mut().zip(&f).for_each(|(a, b)| *a += b);
             }
-            if cfg.taps.contains(&(l + 1)) && l + 1 != cfg.layers() {
+            if cfg.taps.contains(&(l + 1)) && (l + 1 != cfg.layers() || !cfg.final_norm) {
                 taps.push(hs.clone());
             }
         }
-        if cfg.taps.contains(&cfg.layers()) {
+        if cfg.taps.contains(&cfg.layers()) && cfg.final_norm {
             let nw = g(&cfg.key("norm.weight"));
             taps.push(hs.iter().map(|x| rms(x, &nw)).collect());
         }
@@ -1035,6 +1043,29 @@ mod tests {
         assert_eq!(keep_rows(&rows, 5), vec![0, 4]);
         assert_eq!(keep_rows(&rows, 7), vec![0, 4, 5, 6]);
         assert_eq!(keep_rows(&Rows::Crop(2), 5), vec![2, 3, 4]);
+    }
+
+    #[test]
+    fn last_tap_without_final_norm_is_the_raw_residual() {
+        // Tap 3 of a 4-layer model is never normed; a 3-layer model with
+        // final_norm off must give the same rows and need no norm weight.
+        let mut four = tiny(false);
+        four.taps = vec![3];
+        let mut ts = tiny_weights(&four, false);
+        let mut three = four.clone();
+        three.ropes.truncate(3);
+        three.final_norm = false;
+        let ids = vec![3u32, 17, 42, 9];
+        let want = DecoderModel::load(&Cpu, &ts, four)
+            .unwrap()
+            .forward(&Cpu, std::slice::from_ref(&ids))
+            .unwrap();
+        ts.remove("model.norm.weight");
+        let got = DecoderModel::load(&Cpu, &ts, three)
+            .unwrap()
+            .forward(&Cpu, std::slice::from_ref(&ids))
+            .unwrap();
+        assert_eq!(got[0].data, want[0].data);
     }
 
     #[test]

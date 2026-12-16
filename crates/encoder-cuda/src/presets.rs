@@ -14,8 +14,8 @@ use crate::decoder::{
     SANA_CHI, SANA_MAX_SEQUENCE_LENGTH,
 };
 use crate::models::{
-    load_tokenizer, load_tokenizer_with_added, TextEncoder, TokenizeKind, Umt5Config, Umt5Model,
-    H3_ADDED_TOKENS, H3_FIRST_ADDED_ID,
+    declared_pad_id, load_tokenizer, load_tokenizer_with_added, TextEncoder, TokenizeKind,
+    Umt5Config, Umt5Model, H3_ADDED_TOKENS, H3_FIRST_ADDED_ID,
 };
 use crate::weights::{Safetensors, WeightSource};
 use crate::DeviceKind;
@@ -209,6 +209,38 @@ pub const PRESETS: &[PresetInfo] = &[
         77,
         "clip-l-pooled",
     ),
+    p(
+        "clip-l-sd3@v1",
+        "CLIP-L/14 text, hidden_states[-2] x 77 + projected pooled row",
+        "fastvideo-rs (SD3.5)",
+        768,
+        77,
+        "clip-l-sd3",
+    ),
+    p(
+        "clip-g-sd3@v1",
+        "OpenCLIP bigG/14 text, hidden_states[-2] x 77 + projected pooled row",
+        "fastvideo-rs (SD3.5)",
+        1280,
+        77,
+        "clip-g-sd3",
+    ),
+    p(
+        "openclip-h14@v1",
+        "open_clip ViT-H-14 text (DFN5B), 77 unit-norm token rows",
+        "fastvideo-rs (MMAudio)",
+        1024,
+        77,
+        "openclip-h14",
+    ),
+    p(
+        "t5-base@v1",
+        "T5-base encoder (ReLU FFN)",
+        "fastvideo-rs (Stable Audio Open)",
+        768,
+        128,
+        "t5-base",
+    ),
 ];
 
 pub fn info(id: &str) -> Option<&'static PresetInfo> {
@@ -340,7 +372,8 @@ pub fn open_kind(
             };
             decoder(
                 cfg,
-                &["model", "model.language_model"],
+                // HunyuanVideo 1.5 ships the text tower unprefixed.
+                &["model", "model.language_model", ""],
                 template(&format!("{HUNYUAN_SYSTEM_MESSAGE}\n"), "", true),
             )?
         }
@@ -424,6 +457,53 @@ pub fn open_kind(
                 trim_trailing: None,
                 tokenize: TokenizeKind::Clip { eos: cfg.eos },
                 spec: Spec::Clip(cfg),
+            }
+        }
+        "clip-l-sd3" | "clip-g-sd3" => {
+            let cfg = match read_config(&dir) {
+                Some(j) => ClipConfig::from_hf_json(&j, ClipOutput::Sd3)?,
+                None if kind == "clip-g-sd3" => ClipConfig::clip_g(ClipOutput::Sd3),
+                None => ClipConfig::clip_l(ClipOutput::Sd3),
+            };
+            // SD3 pads to 77 with the tokenizer's own pad token and encodes
+            // the padding (no attention mask).
+            let pad = need_tok().map(|t| declared_pad_id(t, tokenizer).unwrap_or(cfg.eos))?;
+            Plan {
+                dim: cfg.out_dim(),
+                max_tokens: cfg.positions,
+                pad: Some(pad),
+                trim_trailing: None,
+                tokenize: TokenizeKind::Clip { eos: cfg.eos },
+                spec: Spec::Clip(cfg),
+            }
+        }
+        "openclip-h14" => {
+            let cfg = ClipConfig::open_clip_h14();
+            Plan {
+                dim: cfg.out_dim(),
+                max_tokens: cfg.positions,
+                pad: None,
+                trim_trailing: None,
+                tokenize: TokenizeKind::OpenClip {
+                    sot: 49_406,
+                    eot: cfg.eos,
+                },
+                spec: Spec::Clip(cfg),
+            }
+        }
+        "t5-base" => {
+            let cfg = match read_config(&dir) {
+                Some(j) => Umt5Config::from_hf_json(&j)?,
+                None => Umt5Config::t5_base(),
+            };
+            Plan {
+                dim: cfg.d_model,
+                max_tokens: 128,
+                pad: None,
+                trim_trailing: None,
+                spec: Spec::T5(cfg),
+                // Stable Audio: the prompt as given, with </s>; no cleaning.
+                tokenize: template("", "", true),
             }
         }
         other => {
@@ -601,6 +681,9 @@ mod tests {
         assert_eq!(d("byt5-small"), Umt5Config::byt5_small().d_model);
         assert_eq!(info("t5-11b@v1").unwrap().dim, Umt5Config::t5_11b().d_model);
         assert_eq!(d("clip-l"), ClipConfig::clip_l(ClipOutput::Hidden).hidden);
+        assert_eq!(d("clip-g-sd3"), ClipConfig::clip_g(ClipOutput::Sd3).hidden);
+        assert_eq!(d("openclip-h14"), ClipConfig::open_clip_h14().hidden);
+        assert_eq!(d("t5-base"), Umt5Config::t5_base().d_model);
     }
 
     #[test]

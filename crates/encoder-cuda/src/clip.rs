@@ -1,16 +1,22 @@
-//! CLIP text transformer (OpenAI CLIP-L/14, `CLIPTextModel`): token +
-//! learned position embeddings, pre-LN layers with biased q/k/v/out and a
-//! quick-GELU MLP, causal attention at `head_dim^-0.5`, a final LayerNorm.
-//! No text projection (Flux, Kandinsky 5 and Stable Audio read the
-//! un-projected outputs).
+//! CLIP text transformer: token + learned position embeddings, pre-LN
+//! layers with biased q/k/v/out and a (quick-)GELU MLP, causal attention at
+//! `head_dim^-0.5`, a final LayerNorm. Two weight layouts: HF's
+//! `CLIPTextModel[WithProjection]` (`text_model.encoder.layers.*`, OpenAI
+//! CLIP-L/14, OpenCLIP bigG as SD3's `text_encoder_2`) and open_clip's own
+//! (`transformer.resblocks.*` with a fused `in_proj`; MMAudio's DFN5B
+//! ViT-H-14), detected from the keys.
 //!
-//! Outputs: every real token's final-LN hidden state, or the *pooled* row:
-//! the final-LN state at the first EOS (`argmax(ids)` in HF, the same row
-//! since EOS 49407 is the largest id).
+//! Outputs ([`ClipOutput`]): every real token's final-LN hidden state; the
+//! *pooled* row (the final-LN state at the first EOS: `argmax(ids)` in HF,
+//! the same row since EOS 49407 is the largest id); open_clip's per-token
+//! unit vectors over all positions (MMAudio's `patch_clip`); or SD3's pair,
+//! the penultimate layer's states (`hidden_states[-2]`, no final norm) for
+//! every position followed by one row, the projected pooled vector
+//! (`text_embeds`).
 
 use crate::backend::{Act, AttnParams, Backend, Weight};
 use crate::models::{pad_batch, Loader};
-use crate::weights::WeightSource;
+use crate::weights::{HostData, HostTensor, WeightSource};
 use encoder_core::{Embedding, Error, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,6 +25,13 @@ pub enum ClipOutput {
     Hidden,
     /// `[1, hidden]` at the first EOS.
     Pooled,
+    /// `[positions, hidden]`: every position's final-LN state, each L2-
+    /// normalised (open_clip `encode_text` as MMAudio patches it).
+    UnitTokens,
+    /// `[tokens + 1, hidden]`: `hidden_states[-2]` of every token, then
+    /// `text_projection(pooled)` as the last row (Stable Diffusion 3's
+    /// `_get_clip_prompt_embeds`; needs `projection_dim == hidden`).
+    Sd3,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -36,6 +49,29 @@ pub struct ClipConfig {
 }
 
 impl ClipConfig {
+    /// open_clip ViT-H-14's text tower (MMAudio's DFN5B-CLIP-ViT-H-14-384).
+    pub fn open_clip_h14() -> Self {
+        Self {
+            hidden: 1024,
+            intermediate: 4096,
+            layers: 24,
+            heads: 16,
+            ..Self::clip_l(ClipOutput::UnitTokens)
+        }
+    }
+
+    /// OpenCLIP ViT-bigG/14's text tower (SD3's `text_encoder_2`).
+    pub fn clip_g(output: ClipOutput) -> Self {
+        Self {
+            hidden: 1280,
+            intermediate: 5120,
+            layers: 32,
+            heads: 20,
+            act: Act::GeluErf,
+            ..Self::clip_l(output)
+        }
+    }
+
     pub fn clip_l(output: ClipOutput) -> Self {
         Self {
             vocab: 49_408,
@@ -73,8 +109,16 @@ impl ClipConfig {
                 )))
             }
         };
+        let vocab = u("vocab_size", d.vocab);
+        // Legacy OpenAI configs declare `eos_token_id: 2`; transformers then
+        // pools at the highest id (`argmax(input_ids)`), `<|endoftext|>` =
+        // the vocabulary's last id.
+        let eos = match u("eos_token_id", d.eos as usize) {
+            2 => vocab.saturating_sub(1),
+            e => e,
+        } as u32;
         Ok(Self {
-            vocab: u("vocab_size", d.vocab),
+            vocab,
             hidden: u("hidden_size", d.hidden),
             intermediate: u("intermediate_size", d.intermediate),
             layers: u("num_hidden_layers", d.layers),
@@ -86,7 +130,7 @@ impl ClipConfig {
                 .map(|x| x as f32)
                 .unwrap_or(d.eps),
             act,
-            eos: u("eos_token_id", d.eos as usize) as u32,
+            eos,
             output,
         })
     }
@@ -123,10 +167,28 @@ pub struct ClipModel<B: Backend> {
     position: B::Buf,
     layers: Vec<ClipLayer<B>>,
     final_ln: LayerNorm<B>,
+    /// `text_projection.weight` (no bias), for [`ClipOutput::Sd3`].
+    projection: Option<Weight<B>>,
+}
+
+/// Rows `[from, from + n)` of a `[rows, cols]` tensor (open_clip's fused
+/// `in_proj` split into q / k / v).
+fn row_slice(t: &HostTensor, from: usize, n: usize) -> HostTensor {
+    let cols: usize = t.shape[1..].iter().product::<usize>().max(1);
+    let f = t.to_f32();
+    let mut shape = t.shape.clone();
+    shape[0] = n;
+    HostTensor {
+        shape,
+        data: HostData::F32(f[from * cols..(from + n) * cols].to_vec()),
+    }
 }
 
 impl<B: Backend> ClipModel<B> {
     pub fn load(be: &B, src: &dyn WeightSource, cfg: ClipConfig) -> Result<Self> {
+        if src.contains("transformer.resblocks.0.attn.in_proj_weight") {
+            return Self::load_open_clip(be, src, cfg);
+        }
         let ld = Loader { be, src };
         let pre = if src.contains("text_model.embeddings.token_embedding.weight") {
             "text_model."
@@ -170,6 +232,66 @@ impl<B: Backend> ClipModel<B> {
                 &[cfg.positions, h],
             )?)?,
             final_ln: ln("final_layer_norm")?,
+            projection: if cfg.output == ClipOutput::Sd3 {
+                Some(ld.w("text_projection.weight", &[h, h])?)
+            } else {
+                None
+            },
+            layers,
+            cfg,
+        })
+    }
+
+    /// open_clip's layout: `token_embedding.weight`, `positional_embedding`,
+    /// `transformer.resblocks.{i}.{ln_1, attn.in_proj_*, attn.out_proj,
+    /// ln_2, mlp.c_fc, mlp.c_proj}`, `ln_final`.
+    fn load_open_clip(be: &B, src: &dyn WeightSource, cfg: ClipConfig) -> Result<Self> {
+        if cfg.output == ClipOutput::Sd3 {
+            return Err(Error::Msg(
+                "SD3 outputs need an HF CLIPTextModelWithProjection, not open_clip weights".into(),
+            ));
+        }
+        let ld = Loader { be, src };
+        let h = cfg.hidden;
+        let ln = |name: &str| -> Result<LayerNorm<B>> {
+            Ok(LayerNorm {
+                w: ld.vec(&format!("{name}.weight"), h)?,
+                b: ld.vec(&format!("{name}.bias"), h)?,
+            })
+        };
+        let lin = |name: &str, out: usize, inp: usize| -> Result<Linear<B>> {
+            Ok(Linear {
+                w: ld.w(&format!("{name}.weight"), &[out, inp])?,
+                b: ld.vec(&format!("{name}.bias"), out)?,
+            })
+        };
+        let mut layers = Vec::with_capacity(cfg.layers);
+        for l in 0..cfg.layers {
+            let p = format!("transformer.resblocks.{l}");
+            let w = src.get(&format!("{p}.attn.in_proj_weight"), &[3 * h, h])?;
+            let b = src.get(&format!("{p}.attn.in_proj_bias"), &[3 * h])?;
+            let part = |i: usize| -> Result<Linear<B>> {
+                Ok(Linear {
+                    w: Weight::load(be, row_slice(&w, i * h, h))?,
+                    b: be.upload(&row_slice(&b, i * h, h))?,
+                })
+            };
+            layers.push(ClipLayer {
+                ln1: ln(&format!("{p}.ln_1"))?,
+                q: part(0)?,
+                k: part(1)?,
+                v: part(2)?,
+                o: lin(&format!("{p}.attn.out_proj"), h, h)?,
+                ln2: ln(&format!("{p}.ln_2"))?,
+                fc1: lin(&format!("{p}.mlp.c_fc"), cfg.intermediate, h)?,
+                fc2: lin(&format!("{p}.mlp.c_proj"), h, cfg.intermediate)?,
+            });
+        }
+        Ok(Self {
+            token: be.upload(&src.get("token_embedding.weight", &[cfg.vocab, h])?)?,
+            position: be.upload(&src.get("positional_embedding", &[cfg.positions, h])?)?,
+            final_ln: ln("ln_final")?,
+            projection: None,
             layers,
             cfg,
         })
@@ -199,7 +321,11 @@ impl<B: Backend> ClipModel<B> {
             be.bias_add(&be.linear(x, rows, &l.w)?, rows, &l.b)
         };
         let ln = |x: &B::Buf, n: &LayerNorm<B>| be.layer_norm(x, rows, h, &n.w, &n.b, c.eps);
-        for layer in &self.layers {
+        let mut penultimate = None;
+        for (i, layer) in self.layers.iter().enumerate() {
+            if c.output == ClipOutput::Sd3 && i + 1 == self.layers.len() {
+                penultimate = Some(be.download_trim(&x, &lens, seq, h)?);
+            }
             let y = ln(&x, &layer.ln1)?;
             let (q, k, v) = (lin(&y, &layer.q)?, lin(&y, &layer.k)?, lin(&y, &layer.v)?);
             let ctx = be.attention(
@@ -225,17 +351,59 @@ impl<B: Backend> ClipModel<B> {
             x = be.add(&x, &y)?;
         }
         let x = ln(&x, &self.final_ln)?;
+        let first_eos = |ids: &[u32]| {
+            ids.iter()
+                .position(|&t| t == c.eos)
+                .unwrap_or(ids.len() - 1)
+        };
+        if c.output == ClipOutput::Sd3 {
+            let proj = self
+                .projection
+                .as_ref()
+                .ok_or_else(|| Error::Msg("SD3 output without text_projection".into()))?;
+            // Gather each prompt's pooled row on the host, project on the device.
+            let finals = be.download_trim(&x, &lens, seq, h)?;
+            let mut pooled = Vec::with_capacity(b * h);
+            for (data, ids) in finals.iter().zip(batch) {
+                let at = first_eos(ids);
+                pooled.extend_from_slice(&data[at * h..(at + 1) * h]);
+            }
+            let pooled = be.upload(&HostTensor {
+                shape: vec![b, h],
+                data: HostData::F32(pooled),
+            })?;
+            let projected = be.download_trim(&be.linear(&pooled, b, proj)?, &vec![1; b], 1, h)?;
+            let hidden = match penultimate {
+                Some(p) => p,
+                // A one-layer model's hidden_states[-2] is the embeddings.
+                None => return Err(Error::Msg("SD3 output needs at least two layers".into())),
+            };
+            return hidden
+                .into_iter()
+                .zip(projected)
+                .zip(batch)
+                .map(|((mut rows, p), ids)| {
+                    rows.extend_from_slice(&p);
+                    Embedding::new(ids.len() + 1, h, rows)
+                })
+                .collect();
+        }
         let rows_out = be.download_trim(&x, &lens, seq, h)?;
         rows_out
             .into_iter()
             .zip(batch)
-            .map(|(data, ids)| match c.output {
+            .map(|(mut data, ids)| match c.output {
+                ClipOutput::Sd3 => unreachable!("returned above"),
+                ClipOutput::UnitTokens => {
+                    for row in data.chunks_mut(h) {
+                        let n = row.iter().map(|v| v * v).sum::<f32>().sqrt().max(1e-12);
+                        row.iter_mut().for_each(|v| *v /= n);
+                    }
+                    Embedding::new(ids.len(), h, data)
+                }
                 ClipOutput::Hidden => Embedding::new(ids.len(), h, data),
                 ClipOutput::Pooled => {
-                    let at = ids
-                        .iter()
-                        .position(|&t| t == c.eos)
-                        .unwrap_or(ids.len() - 1);
+                    let at = first_eos(ids);
                     Embedding::new(1, h, data[at * h..(at + 1) * h].to_vec())
                 }
             })
@@ -247,7 +415,6 @@ impl<B: Backend> ClipModel<B> {
 mod tests {
     use super::*;
     use crate::backend::Cpu;
-    use crate::weights::{HostData, HostTensor};
     use std::collections::HashMap;
 
     fn rand_tensor(shape: &[usize], seed: &mut u64) -> HostTensor {
@@ -306,6 +473,16 @@ mod tests {
 
     /// Independent f64 transcription of `CLIPTextTransformer`.
     fn reference(cfg: &ClipConfig, ts: &HashMap<String, HostTensor>, ids: &[u32]) -> Vec<Vec<f64>> {
+        reference_states(cfg, ts, ids).1
+    }
+
+    /// (`hidden_states` = embeddings then every layer's output, final-LN rows).
+    #[allow(clippy::type_complexity)]
+    fn reference_states(
+        cfg: &ClipConfig,
+        ts: &HashMap<String, HostTensor>,
+        ids: &[u32],
+    ) -> (Vec<Vec<Vec<f64>>>, Vec<Vec<f64>>) {
         let g = |k: &str| -> Vec<f64> {
             ts[&format!("text_model.{k}")]
                 .to_f32()
@@ -339,6 +516,7 @@ mod tests {
                     .collect()
             })
             .collect();
+        let mut states = vec![xs.clone()];
         for l in 0..cfg.layers {
             let p = format!("encoder.layers.{l}");
             let ys: Vec<Vec<f64>> = xs
@@ -382,8 +560,112 @@ mod tests {
                 let f2 = lin(&f1, &format!("{p}.mlp.fc2"), h);
                 x.iter_mut().zip(f2).for_each(|(a, b)| *a += b);
             }
+            states.push(xs.clone());
         }
-        xs.iter().map(|x| ln(x, "final_layer_norm")).collect()
+        let fin = xs.iter().map(|x| ln(x, "final_layer_norm")).collect();
+        (states, fin)
+    }
+
+    fn max_diff(a: &[f32], b: impl IntoIterator<Item = f64>) -> f32 {
+        a.iter()
+            .zip(b)
+            .map(|(x, y)| (x - y as f32).abs())
+            .fold(0f32, f32::max)
+    }
+
+    /// SD3's pair: `hidden_states[-2]` per token, then `text_projection` of
+    /// the final-LN row at the first EOS.
+    #[test]
+    fn sd3_output_is_the_penultimate_states_and_the_projected_pool() {
+        let (mut cfg, mut ts) = tiny();
+        cfg.output = ClipOutput::Sd3;
+        let mut seed = 11u64;
+        ts.insert(
+            "text_projection.weight".into(),
+            rand_tensor(&[16, 16], &mut seed),
+        );
+        let ids = vec![48u32, 5, 49, 0, 0];
+        let (states, fin) = reference_states(&cfg, &ts, &ids);
+        let m = ClipModel::load(&Cpu, &ts, cfg.clone()).unwrap();
+        let out = m.forward(&Cpu, std::slice::from_ref(&ids)).unwrap();
+        assert_eq!((out[0].tokens, out[0].dim), (ids.len() + 1, 16));
+        let pen = &states[cfg.layers - 1];
+        assert!(
+            max_diff(
+                &out[0].data[..ids.len() * 16],
+                pen.iter().flatten().copied()
+            ) < 1e-4
+        );
+        let w = ts["text_projection.weight"].to_f32();
+        let pooled = &fin[2];
+        let proj = (0..16).map(|o| {
+            (0..16)
+                .map(|i| pooled[i] * w[o * 16 + i] as f64)
+                .sum::<f64>()
+        });
+        assert!(max_diff(&out[0].data[ids.len() * 16..], proj) < 1e-4);
+    }
+
+    /// The same tiny model in open_clip's layout (fused `in_proj`, other
+    /// names) gives the same states; `UnitTokens` normalises each row.
+    #[test]
+    fn open_clip_layout_matches_and_unit_tokens_are_normalised() {
+        let (mut cfg, ts) = tiny();
+        let g = |k: &str| ts[&format!("text_model.{k}")].clone();
+        let mut oc: HashMap<String, HostTensor> = HashMap::new();
+        oc.insert(
+            "token_embedding.weight".into(),
+            g("embeddings.token_embedding.weight"),
+        );
+        oc.insert(
+            "positional_embedding".into(),
+            g("embeddings.position_embedding.weight"),
+        );
+        oc.insert("ln_final.weight".into(), g("final_layer_norm.weight"));
+        oc.insert("ln_final.bias".into(), g("final_layer_norm.bias"));
+        for l in 0..cfg.layers {
+            let (hf, o) = (
+                format!("encoder.layers.{l}"),
+                format!("transformer.resblocks.{l}"),
+            );
+            for (a, b) in [
+                ("layer_norm1", "ln_1"),
+                ("layer_norm2", "ln_2"),
+                ("self_attn.out_proj", "attn.out_proj"),
+                ("mlp.fc1", "mlp.c_fc"),
+                ("mlp.fc2", "mlp.c_proj"),
+            ] {
+                for t in ["weight", "bias"] {
+                    oc.insert(format!("{o}.{b}.{t}"), g(&format!("{hf}.{a}.{t}")));
+                }
+            }
+            for (t, shape) in [("weight", vec![48, 16]), ("bias", vec![48])] {
+                let data: Vec<f32> = ["q_proj", "k_proj", "v_proj"]
+                    .iter()
+                    .flat_map(|n| g(&format!("{hf}.self_attn.{n}.{t}")).to_f32())
+                    .collect();
+                oc.insert(
+                    format!("{o}.attn.in_proj_{t}"),
+                    HostTensor {
+                        shape,
+                        data: HostData::F32(data),
+                    },
+                );
+            }
+        }
+        cfg.output = ClipOutput::UnitTokens;
+        let ids = vec![48u32, 5, 9, 49, 0, 0, 0, 0];
+        let want = reference(&cfg, &ts, &ids);
+        let out = ClipModel::load(&Cpu, &oc, cfg)
+            .unwrap()
+            .forward(&Cpu, &[ids])
+            .unwrap();
+        assert_eq!(out[0].tokens, 8);
+        let unit = want.iter().flat_map(|r| {
+            let n = r.iter().map(|v| v * v).sum::<f64>().sqrt();
+            r.iter().map(move |v| v / n).collect::<Vec<_>>()
+        });
+        assert!(max_diff(&out[0].data, unit) < 1e-4);
     }
 
     #[test]
@@ -426,6 +708,16 @@ mod tests {
         )
         .unwrap();
         assert_eq!((c.hidden, c.layers, c.act), (1280, 32, Act::GeluErf));
+        assert_eq!(c.eos, 49_407);
+    }
+
+    #[test]
+    fn legacy_eos_2_means_the_last_id() {
+        let c = ClipConfig::from_hf_json(
+            r#"{"text_config":{"vocab_size":49408,"eos_token_id":2}}"#,
+            ClipOutput::Sd3,
+        )
+        .unwrap();
         assert_eq!(c.eos, 49_407);
     }
 }
