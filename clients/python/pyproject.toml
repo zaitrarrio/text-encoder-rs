@@ -15,7 +15,7 @@ dependencies = []
 numpy = ["numpy>=1.24"]
 # Local encoder on a TPU host (see text_encoder_client/local_jax.py).
 # On CPU/GPU JAX, install plain `jax` instead of jax[tpu].
-tpu = ["jax[tpu]>=0.4", "safetensors>=0.4", "tokenizers>=0.15", "numpy>=1.24"]
+tpu = ["jax[tpu]>=0.4", "safetensors>=0.4", "tokenizers>=0.15,<1", "numpy>=1.24"]
 
 [tool.setuptools.packages.find]
 include = ["text_encoder_client*"]
