@@ -45,13 +45,27 @@ fn build_encoders(backend: &str) -> Result<Vec<Arc<dyn Encoder>>> {
         "mock" => {
             let latency =
                 Duration::from_millis(env_or("MOCK_LATENCY_MS", "400").parse().unwrap_or(400));
-            Ok(vec![
+            #[allow(unused_mut)]
+            let mut encoders = vec![
                 Arc::new(MockEncoder::umt5(latency)) as Arc<dyn Encoder>,
                 Arc::new(MockEncoder::new("t5-xxl@v1", 4096, 512, latency)),
                 Arc::new(MockEncoder::new("clip-l@v1", 768, 77, latency / 8)),
                 Arc::new(MockEncoder::new("qwen3-vl-32b@v1", 5120, 1024, latency * 4)),
                 Arc::new(MockEncoder::new("gemma-4@v1", 49 * 3840, 1024, latency * 2)),
-            ])
+            ];
+            // Every other served id, with its real dim / token cap.
+            #[cfg(feature = "encoder")]
+            for p in encoder_cuda::PRESETS {
+                if !encoders.iter().any(|e| e.id() == p.id) {
+                    encoders.push(Arc::new(MockEncoder::new(
+                        p.id,
+                        p.dim,
+                        p.max_tokens,
+                        latency,
+                    )));
+                }
+            }
+            Ok(encoders)
         }
         "cuda" | "cpu" => {
             #[cfg(feature = "encoder")]
@@ -72,17 +86,18 @@ fn build_encoders(backend: &str) -> Result<Vec<Arc<dyn Encoder>>> {
                     if backend == "cpu" { "cpu" } else { "cuda" },
                 ))?;
                 let bf16 = env_or("DTYPE", "bf16") == "bf16";
-                // ENCODER_KIND=umt5|t5|qwen3vl|gemma4; default from
-                // ENCODER_ID prefix, else umt5.
+                // ENCODER_KIND = a preset kind (encoder_cuda::PRESETS:
+                // umt5, t5, qwen3vl, gemma4, gemma-3-12b, …); default from
+                // the ENCODER_ID alias, else umt5.
                 let kind = env_or("ENCODER_KIND", "");
                 let kind = if kind.is_empty() {
-                    match env_or("ENCODER_ID", "").split('@').next().unwrap_or("") {
-                        "t5-xxl" => "t5",
-                        "qwen3-vl-32b" => "qwen3vl",
-                        "gemma-4" => "gemma4",
-                        _ => "umt5",
-                    }
-                    .to_string()
+                    let alias = env_or("ENCODER_ID", "");
+                    let alias = alias.split('@').next().unwrap_or("");
+                    encoder_cuda::PRESETS
+                        .iter()
+                        .find(|p| p.id.split('@').next() == Some(alias))
+                        .map_or("umt5", |p| p.kind)
+                        .to_string()
                 } else {
                     kind
                 };
@@ -115,6 +130,8 @@ fn build_encoders(backend: &str) -> Result<Vec<Arc<dyn Encoder>>> {
                                     encoder_cuda::Umt5Config::from_hf_json(
                                         &std::fs::read_to_string(&candidate)?,
                                     )?
+                                } else if env_or("ENCODER_ID", "").starts_with("t5-11b@") {
+                                    encoder_cuda::Umt5Config::t5_11b()
                                 } else if kind == "t5" {
                                     encoder_cuda::Umt5Config::t5_xxl()
                                 } else {
@@ -136,10 +153,20 @@ fn build_encoders(backend: &str) -> Result<Vec<Arc<dyn Encoder>>> {
                             bf16,
                         )?)
                     }
+                    // The newer presets: architecture, template, taps and
+                    // rows all come from the kind (config.json beside the
+                    // weights is read for the T5 / CLIP kinds).
                     other => {
-                        return Err(Error::Msg(format!(
-                            "unknown ENCODER_KIND {other:?} (umt5|t5|qwen3vl|gemma4)"
-                        )))
+                        let default_id = encoder_cuda::presets::by_kind(other)
+                            .map_or(other, |p| p.id)
+                            .to_string();
+                        Arc::from(encoder_cuda::open_kind(
+                            other,
+                            env_or("ENCODER_ID", &default_id),
+                            &tokenizer,
+                            &model_dir,
+                            device,
+                        )?)
                     }
                 };
                 Ok(vec![encoder])

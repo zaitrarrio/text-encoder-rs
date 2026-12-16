@@ -7,7 +7,7 @@
 //! NOT runtime-verified yet: no GPU on the dev VM. The CPU backend in
 //! this crate is the parity reference for the first GPU run.
 
-use crate::backend::{AttnParams, Backend, Gate, Weight};
+use crate::backend::{Act, AttnParams, Backend, Gate, HeadNorm, Rope, Weight};
 use crate::weights::HostTensor;
 use cudarc::cublas::{CudaBlas, Gemm, GemmConfig, StridedBatchedConfig};
 use cudarc::driver::{
@@ -100,6 +100,9 @@ impl CudaBackend {
             "transpose_ctx",
             "softmax_rows",
             "stack_state",
+            "layer_norm_rows",
+            "bias_add",
+            "act",
         ] {
             fns.insert(
                 name,
@@ -217,6 +220,56 @@ impl Backend for CudaBackend {
         Ok(out)
     }
 
+    fn layer_norm(
+        &self,
+        x: &CudaSlice<bf16>,
+        rows: usize,
+        dim: usize,
+        w: &CudaSlice<bf16>,
+        b: &CudaSlice<bf16>,
+        eps: f32,
+    ) -> Result<CudaSlice<bf16>> {
+        let mut out = self
+            .stream
+            .alloc_zeros::<bf16>(rows * dim)
+            .map_err(cerr("alloc"))?;
+        let (rows_i, dim_i) = (rows as i32, dim as i32);
+        launch!(self, "layer_norm_rows", self.launch("layer_norm_rows", rows as u32, 256);
+            x, w, b, &mut out, &rows_i, &dim_i, &eps)?;
+        Ok(out)
+    }
+
+    fn bias_add(
+        &self,
+        x: &CudaSlice<bf16>,
+        rows: usize,
+        bias: &CudaSlice<bf16>,
+    ) -> Result<CudaSlice<bf16>> {
+        let dim = bias.len();
+        let n = rows * dim;
+        let mut out = self.stream.alloc_zeros::<bf16>(n).map_err(cerr("alloc"))?;
+        let (n_i, dim_i) = (n as i32, dim as i32);
+        launch!(self, "bias_add", self.launch("bias_add", grid_for(n, 256), 256);
+            x, bias, &mut out, &n_i, &dim_i)?;
+        Ok(out)
+    }
+
+    fn act(&self, x: &CudaSlice<bf16>, act: Act) -> Result<CudaSlice<bf16>> {
+        let n = x.len();
+        let mut out = self.stream.alloc_zeros::<bf16>(n).map_err(cerr("alloc"))?;
+        let (n_i, kind) = (
+            n as i32,
+            match act {
+                Act::QuickGelu => 0i32,
+                Act::GeluErf => 1i32,
+                Act::Relu => 2i32,
+            },
+        );
+        launch!(self, "act", self.launch("act", grid_for(n, 256), 256);
+            x, &mut out, &n_i, &kind)?;
+        Ok(out)
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn head_norm_rope(
         &self,
@@ -225,9 +278,8 @@ impl Backend for CudaBackend {
         seq: usize,
         heads: usize,
         head_dim: usize,
-        w: Option<&CudaSlice<bf16>>,
-        eps: f32,
-        rope: Option<(f64, usize)>,
+        norm: Option<HeadNorm<'_, CudaSlice<bf16>>>,
+        rope: Option<Rope>,
     ) -> Result<CudaSlice<bf16>> {
         let rows = batch * seq * heads;
         let mut out = self
@@ -235,16 +287,22 @@ impl Backend for CudaBackend {
             .alloc_zeros::<bf16>(batch * seq * heads * head_dim)
             .map_err(cerr("alloc"))?;
         let dummy = self.stream.alloc_zeros::<bf16>(1).map_err(cerr("alloc"))?;
-        let (theta, rotated) = rope.map_or((0.0f64, 0i32), |(t, r)| (t, r as i32));
-        let (b_i, s_i, h_i, hd_i, has_w) = (
+        let (theta, rotated, pos_div) = rope.map_or((0.0f64, 0i32, 1.0f32), |r| {
+            (r.theta, r.rotated as i32, r.pos_div)
+        });
+        let w = norm.and_then(|n| n.w);
+        let eps = norm.map_or(0.0f32, |n| n.eps);
+        let (b_i, s_i, h_i, hd_i, has_w, do_norm) = (
             batch as i32,
             seq as i32,
             heads as i32,
             head_dim as i32,
             w.is_some() as i32,
+            norm.is_some() as i32,
         );
         launch!(self, "head_norm_rope", self.launch("head_norm_rope", rows as u32, 256);
-            x, w.unwrap_or(&dummy), &has_w, &mut out, &b_i, &s_i, &h_i, &hd_i, &eps, &theta, &rotated)?;
+            x, w.unwrap_or(&dummy), &has_w, &do_norm, &mut out, &b_i, &s_i, &h_i, &hd_i, &eps,
+            &theta, &rotated, &pos_div)?;
         Ok(out)
     }
 
@@ -321,7 +379,7 @@ impl Backend for CudaBackend {
         let (b_i, s_i, h_i, causal_i) = (batch as i32, seq as i32, heads as i32, p.causal as i32);
         launch!(self, "softmax_rows", self.launch("softmax_rows", (bh * seq) as u32, 256);
             &mut scores, &lens_dev, &bias_dev, &buckets_dev, &has_bias,
-            &b_i, &s_i, &h_i, &causal_i, &p.scale)?;
+            &b_i, &s_i, &h_i, &causal_i, &p.scale, &p.softcap)?;
 
         // ctx_t = V^T @ P^T per (batch, head): [hd, seq] row-major.
         let mut ctx_t = self

@@ -54,7 +54,7 @@ DiT worker ──local LRU──► hit
 | `encoder-server` | `text-encoder-server` binary + `bench`; backend selected by env + cargo features |
 | `encoder-client` | Rust DiT-worker client: local LRU → Redis → encoder HTTP |
 | `clients/python` | Python client (sync + async), zero required deps, numpy optional |
-| `encoder-cuda` | UMT5/T5/Qwen3-VL/Gemma-4 encoders: own cudarc 0.17 CUDA backend + pure-Rust CPU reference (no candle, no Metal) |
+| `encoder-cuda` | Every served encoder (UMT5/T5/ByT5, Qwen 2.5/3/3-VL, Gemma 2/3/4, Mistral 3, CLIP-L; `presets`): own cudarc 0.17 CUDA backend + pure-Rust CPU reference (no candle, no Metal) |
 | `encoder-tpu` | UMT5 encoder on GCP TPU via PJRT/StableHLO (experimental) |
 
 ## Quick start (mock, no GPU)
@@ -155,6 +155,12 @@ single-flight, micro-batching, namespacing, prefetch, binary-safe Redis,
 format round-trips), HTTP smoke (miss → hit in 0.08 ms), bench harness,
 cudarc backend compile + tiny-model padding-invariance tests, TPU crate
 compile + manifest/padding tests.
+
+The newer encoders (`docs/ENDPOINT.md`: Gemma 3 / 2, Qwen 2.5 / 3 /
+3-VL variants, Mistral 3, ByT5, T5-11B, CLIP-L) are held to an
+independent f64 reference on tiny random models on the CPU; the CUDA
+kernels they add compile, nothing of them has run on a GPU or real
+weights.
 
 **Not yet verified on hardware:** real UMT5-XXL on CUDA (needs parity check
 against the fastwan-text CPU encoder), the PJRT runtime path and JAX

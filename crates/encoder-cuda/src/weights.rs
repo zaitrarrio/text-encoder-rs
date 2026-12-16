@@ -82,6 +82,15 @@ fn f16_to_f32(bits: u16) -> f32 {
 pub trait WeightSource {
     fn get(&self, name: &str, shape: &[usize]) -> Result<HostTensor>;
     fn contains(&self, name: &str) -> bool;
+    /// The stored shape of `name`, if present.
+    fn shape(&self, name: &str) -> Option<Vec<usize>>;
+    /// `name` at whatever shape it is stored (callers check it).
+    fn get_any(&self, name: &str) -> Result<HostTensor> {
+        let shape = self
+            .shape(name)
+            .ok_or_else(|| Error::Msg(format!("missing weight {name}")))?;
+        self.get(name, &shape)
+    }
 }
 
 impl WeightSource for HashMap<String, HostTensor> {
@@ -94,6 +103,9 @@ impl WeightSource for HashMap<String, HostTensor> {
     }
     fn contains(&self, name: &str) -> bool {
         self.contains_key(name)
+    }
+    fn shape(&self, name: &str) -> Option<Vec<usize>> {
+        HashMap::get(self, name).map(|t| t.shape.clone())
     }
 }
 
@@ -243,6 +255,10 @@ impl WeightSource for Safetensors {
     }
     fn contains(&self, name: &str) -> bool {
         self.index.contains_key(name)
+    }
+    fn shape(&self, name: &str) -> Option<Vec<usize>> {
+        let shard = &self.shards[*self.index.get(name)?];
+        shard.tensors.get(name).map(|t| t.1.clone())
     }
 }
 

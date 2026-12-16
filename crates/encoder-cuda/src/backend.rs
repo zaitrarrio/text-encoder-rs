@@ -15,6 +15,50 @@ pub enum Gate {
     Silu,
 }
 
+/// Elementwise activation (no gate): CLIP's MLP.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Act {
+    /// x * sigmoid(1.702 x) (OpenAI CLIP)
+    QuickGelu,
+    /// exact erf GELU
+    GeluErf,
+    /// max(x, 0) (original T5's DenseReluDense)
+    Relu,
+}
+
+/// Rotate-half RoPE: the first `rotated` frequency pairs rotate (the rest
+/// stay, Gemma's proportional RoPE), positions divided by `pos_div`
+/// (HF "linear" rope scaling; 1 otherwise).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Rope {
+    pub theta: f64,
+    pub rotated: usize,
+    pub pos_div: f32,
+}
+
+impl Rope {
+    pub fn full(theta: f64, head_dim: usize) -> Self {
+        Self {
+            theta,
+            rotated: head_dim / 2,
+            pos_div: 1.0,
+        }
+    }
+}
+
+/// Per-head RMS norm before the rotation: `None` skips the norm.
+pub struct HeadNorm<'a, Buf> {
+    pub w: Option<&'a Buf>,
+    pub eps: f32,
+}
+
+impl<Buf> Clone for HeadNorm<'_, Buf> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<Buf> Copy for HeadNorm<'_, Buf> {}
+
 #[derive(Debug, Clone, Copy)]
 pub struct AttnParams {
     pub batch: usize,
@@ -25,6 +69,9 @@ pub struct AttnParams {
     /// Score scale (1.0 for UMT5/T5/Gemma, 1/sqrt(head_dim) for Qwen).
     pub scale: f32,
     pub causal: bool,
+    /// Gemma 2 logit soft-capping: `cap * tanh(s / cap)` after scaling;
+    /// 0 disables.
+    pub softcap: f32,
 }
 
 /// A resident weight: backend buffer plus its `[rows, cols]` shape
@@ -54,9 +101,21 @@ pub trait Backend: Send + Sync {
         w: Option<&Self::Buf>,
         eps: f32,
     ) -> Result<Self::Buf>;
-    /// Per-head RMS norm (+ optional rotate-half RoPE) on
-    /// x[batch*seq, heads*head_dim]. `w` is [head_dim] or None.
-    /// `rope` is (theta, rotated_pairs); None skips rotation.
+    /// LayerNorm (mean and variance) over each row, `w * x̂ + b`.
+    fn layer_norm(
+        &self,
+        x: &Self::Buf,
+        rows: usize,
+        dim: usize,
+        w: &Self::Buf,
+        b: &Self::Buf,
+        eps: f32,
+    ) -> Result<Self::Buf>;
+    /// x[rows, dim] + bias[dim] broadcast over rows.
+    fn bias_add(&self, x: &Self::Buf, rows: usize, bias: &Self::Buf) -> Result<Self::Buf>;
+    fn act(&self, x: &Self::Buf, act: Act) -> Result<Self::Buf>;
+    /// Optional per-head RMS norm, then optional rotate-half RoPE, on
+    /// x[batch*seq, heads*head_dim]; position = index within the sequence.
     #[allow(clippy::too_many_arguments)]
     fn head_norm_rope(
         &self,
@@ -65,9 +124,8 @@ pub trait Backend: Send + Sync {
         seq: usize,
         heads: usize,
         head_dim: usize,
-        w: Option<&Self::Buf>,
-        eps: f32,
-        rope: Option<(f64, usize)>,
+        norm: Option<HeadNorm<'_, Self::Buf>>,
+        rope: Option<Rope>,
     ) -> Result<Self::Buf>;
     /// Attention: q[batch*seq, heads*hd], k/v[batch*seq, kv_heads*hd] ->
     /// ctx[batch*seq, heads*hd]. Keys at positions >= lens[b] are masked;
@@ -133,6 +191,41 @@ fn silu(x: f32) -> f32 {
     x / (1.0 + (-x).exp())
 }
 
+fn erf(x: f32) -> f32 {
+    erf64(x as f64) as f32
+}
+
+/// Double-precision erf (Numerical Recipes `erfc` Chebyshev fit,
+/// relative error < 1.2e-7, ample for an f32 reference).
+pub(crate) fn erf64(x: f64) -> f64 {
+    let z = x.abs();
+    let t = 1.0 / (1.0 + 0.5 * z);
+    let r = t
+        * (-z * z - 1.265_512_23
+            + t * (1.000_023_68
+                + t * (0.374_091_96
+                    + t * (0.096_784_18
+                        + t * (-0.186_288_06
+                            + t * (0.278_868_07
+                                + t * (-1.135_203_98
+                                    + t * (1.488_515_87
+                                        + t * (-0.822_152_23 + t * 0.170_872_77)))))))))
+            .exp();
+    if x >= 0.0 {
+        1.0 - r
+    } else {
+        r - 1.0
+    }
+}
+
+pub(crate) fn act_f32(x: f32, act: Act) -> f32 {
+    match act {
+        Act::QuickGelu => x / (1.0 + (-1.702 * x).exp()),
+        Act::GeluErf => 0.5 * x * (1.0 + erf(x / std::f32::consts::SQRT_2)),
+        Act::Relu => x.max(0.0),
+    }
+}
+
 impl Backend for Cpu {
     type Buf = Vec<f32>;
 
@@ -196,6 +289,41 @@ impl Backend for Cpu {
         Ok(out)
     }
 
+    fn layer_norm(
+        &self,
+        x: &Vec<f32>,
+        rows: usize,
+        dim: usize,
+        w: &Vec<f32>,
+        b: &Vec<f32>,
+        eps: f32,
+    ) -> Result<Vec<f32>> {
+        let mut out = vec![0f32; rows * dim];
+        for r in 0..rows {
+            let row = &x[r * dim..(r + 1) * dim];
+            let mean = row.iter().sum::<f32>() / dim as f32;
+            let var = row.iter().map(|v| (v - mean) * (v - mean)).sum::<f32>() / dim as f32;
+            let inv = 1.0 / (var + eps).sqrt();
+            for (i, &v) in row.iter().enumerate() {
+                out[r * dim + i] = (v - mean) * inv * w[i] + b[i];
+            }
+        }
+        Ok(out)
+    }
+
+    fn bias_add(&self, x: &Vec<f32>, rows: usize, bias: &Vec<f32>) -> Result<Vec<f32>> {
+        let dim = bias.len();
+        debug_assert_eq!(x.len(), rows * dim);
+        Ok(x.iter()
+            .enumerate()
+            .map(|(i, v)| v + bias[i % dim])
+            .collect())
+    }
+
+    fn act(&self, x: &Vec<f32>, act: Act) -> Result<Vec<f32>> {
+        Ok(x.iter().map(|&v| act_f32(v, act)).collect())
+    }
+
     fn head_norm_rope(
         &self,
         x: &Vec<f32>,
@@ -203,40 +331,44 @@ impl Backend for Cpu {
         seq: usize,
         heads: usize,
         head_dim: usize,
-        w: Option<&Vec<f32>>,
-        eps: f32,
-        rope: Option<(f64, usize)>,
+        norm: Option<HeadNorm<'_, Vec<f32>>>,
+        rope: Option<Rope>,
     ) -> Result<Vec<f32>> {
         let dim = heads * head_dim;
         let mut out = vec![0f32; batch * seq * dim];
         let half = head_dim / 2;
+        let mut normed = vec![0f32; head_dim];
         for b in 0..batch {
             for pos in 0..seq {
                 for h in 0..heads {
                     let base = ((b * seq + pos) * heads + h) * head_dim;
                     let row = &x[base..base + head_dim];
-                    let ms = row.iter().map(|v| v * v).sum::<f32>() / head_dim as f32;
-                    let inv = 1.0 / (ms + eps).sqrt();
-                    let mut normed = [0f32; 512];
-                    let normed = &mut normed[..head_dim];
-                    for (i, &v) in row.iter().enumerate() {
-                        normed[i] = v * inv * w.map_or(1.0, |w| w[i]);
+                    match norm {
+                        Some(n) => {
+                            let ms = row.iter().map(|v| v * v).sum::<f32>() / head_dim as f32;
+                            let inv = 1.0 / (ms + n.eps).sqrt();
+                            for (i, &v) in row.iter().enumerate() {
+                                normed[i] = v * inv * n.w.map_or(1.0, |w| w[i]);
+                            }
+                        }
+                        None => normed.copy_from_slice(row),
                     }
-                    if let Some((theta, rotated)) = rope {
-                        let src = normed.to_vec();
+                    if let Some(r) = rope {
+                        let src = normed.clone();
+                        let p = pos as f64 / r.pos_div as f64;
                         for i in 0..half {
-                            let inv_freq = if i < rotated {
-                                (1.0 / theta.powf((2 * i) as f64 / head_dim as f64)) as f32
+                            let inv_freq = if i < r.rotated {
+                                1.0 / r.theta.powf((2 * i) as f64 / head_dim as f64)
                             } else {
                                 0.0
                             };
-                            let a = pos as f32 * inv_freq;
+                            let a = (p * inv_freq) as f32;
                             let (sin, cos) = a.sin_cos();
                             normed[i] = src[i] * cos - src[i + half] * sin;
                             normed[i + half] = src[i + half] * cos + src[i] * sin;
                         }
                     }
-                    out[base..base + head_dim].copy_from_slice(normed);
+                    out[base..base + head_dim].copy_from_slice(&normed);
                 }
             }
         }
@@ -267,6 +399,9 @@ impl Backend for Cpu {
                         let krow = &k[((b * seq + j) * p.kv_heads + kvh) * hd..][..hd];
                         let mut s: f32 = qrow.iter().zip(krow).map(|(a, b)| a * b).sum();
                         s *= p.scale;
+                        if p.softcap > 0.0 {
+                            s = p.softcap * (s / p.softcap).tanh();
+                        }
                         if let Some((bias, buckets)) = rel_bias {
                             s += bias[buckets[i * seq + j] as usize * p.heads + h];
                         }
