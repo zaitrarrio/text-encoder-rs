@@ -164,8 +164,14 @@ impl Residency {
                 slot.last_load_s = Some(secs);
                 slot.last_used = Some(Instant::now());
                 slot.error = None;
-                if measured.is_some() {
-                    slot.measured = measured;
+                // A drop well below the estimate means memory freed during
+                // the load (an evicted encoder's), not this encoder's size.
+                match (measured, slot.estimate) {
+                    (Some(m), Some(e)) if m < e / 4 => {
+                        println!("residency: ignoring {id}'s measured {m} bytes (estimate {e})")
+                    }
+                    (Some(_), _) => slot.measured = measured,
+                    _ => {}
                 }
                 Ok(enc)
             }

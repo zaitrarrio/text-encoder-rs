@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Create (or find) one scale-to-zero RunPod load-balancing endpoint per
+"""Superseded by the gateway's /admin apply (docs/PLACEMENT.md), which also places the
+encoders; kept for a deployment without it.
+
+Create (or find) one scale-to-zero RunPod load-balancing endpoint per
 worker in deploy/runpod/catalog.json (each serving several encoder ids,
 ENCODER_IDS), and print the gateway's ORIGIN_* line for every id, for
 deploy/cloudflare/wrangler.toml.

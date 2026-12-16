@@ -141,7 +141,7 @@ function render() {
     html += '<div class="card"><h3>' + esc(name) + ' <span class="tag tier-' + ep.tier + '">' + ep.tier + "</span>" + change +
       (ep.resident ? ' <span class="tag ok">all resident</span>' : ' <span class="tag warn">loads on demand</span>') + "</h3>" +
       '<div class="mute">' + ep.pools.map(function (p) { return esc(S.pools[p].label) + " (" + S.pools[p].gb + " GB)"; }).join(" · ") + "</div>" +
-      '<div class="bar"><i style="width:' + pct.toFixed(1) + '%"></i></div>' +
+      '<div class="bar"><i style="width:' + pct.toFixed(1) + '%' + (ep.need_bytes > cap ? ';background:var(--warn)' : '') + '"></i></div>' +
       '<div class="mute">' + gb(ep.need_bytes) + " GB of encoders · " + gb(usable(floor) * 1e9) + "–" + gb(cap) + " GB usable per card · largest " + gb(ep.largest_bytes) + " GB · disk " + ep.disk_gb + " GB</div>" +
       '<ul class="ids">' + ep.ids.map(function (id) {
         var r = residency[id];

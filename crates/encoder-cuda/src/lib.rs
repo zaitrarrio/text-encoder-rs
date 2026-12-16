@@ -29,12 +29,16 @@ pub mod cuda;
 pub use backend::{Backend, Cpu};
 
 /// Free and total bytes of CUDA device `index` (`cuMemGetInfo`); `None`
-/// without the `cuda` feature or a usable device.
+/// without the `cuda` feature or a usable device. Synchronizes the device
+/// first.
 pub fn device_memory(index: usize) -> Option<(u64, u64)> {
     #[cfg(feature = "cuda")]
     {
         let ctx = cudarc::driver::CudaContext::new(index).ok()?;
         ctx.bind_to_thread().ok()?;
+        // Pending stream-ordered frees (an evicted encoder's buffers) return
+        // their memory only once the device has caught up.
+        ctx.synchronize().ok()?;
         let (free, total) = cudarc::driver::result::mem_get_info().ok()?;
         Some((free as u64, total as u64))
     }

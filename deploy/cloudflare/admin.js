@@ -233,7 +233,12 @@ export async function admin(request, env, url, { catalog, registry, gateway }) {
       if (!res.ok) return json({ ok: false, reason: `residency ${res.status}`, health: h });
       const residency = await res.json();
       const next = { ...measured };
-      for (const e of residency.encoders ?? []) if (e.measured_bytes) next[e.encoder_id] = e.measured_bytes;
+      const gpu = Object.fromEntries(encoders.map((e) => [e.id, e.gpu_bytes]));
+      // Kept only when plausible: 60 % of the header estimate or more (a
+      // load that overlapped an eviction's frees reads low).
+      for (const e of residency.encoders ?? []) {
+        if (e.measured_bytes && e.measured_bytes >= (gpu[e.encoder_id] ?? 0) * 0.6) next[e.encoder_id] = e.measured_bytes;
+      }
       await env.PLACEMENT.put("measured", JSON.stringify(next));
       return json({ ok: true, residency, health: h });
     }

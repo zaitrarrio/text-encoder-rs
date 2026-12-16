@@ -134,32 +134,23 @@ paths from the id (`route(encoder_id, action)`).
 
 ## How it is deployed (2026-12-16)
 
-- **Gateway.** The Worker `text-encoding-gateway` (`deploy/cloudflare/`, a custom domain on the `gia.sh` zone) routes `/v1/{id}/…` to the id's origin.
-  - Secrets: `AUTH_TOKEN` (callers), `RUNPOD_API_KEY` (swapped in for `*.api.runpod.ai` origins) and `WEIGHTS_TOKEN` (workers).
+- **Gateway.** The Worker `text-encoding-gateway` (`deploy/cloudflare/`, a custom domain on the `gia.sh` zone) routes `/v1/{id}/…` to the endpoint the applied placement names for the id (KV `PLACEMENT`; before the first apply, the `ORIGIN_*` vars).
+  - Secrets: `AUTH_TOKEN` (callers), `RUNPOD_API_KEY` (swapped in for `*.api.runpod.ai` origins), `WEIGHTS_TOKEN` (workers) and `ADMIN_TOKEN` (`/admin`).
   - Check-ins and per-id health are answered by the gateway itself and never wake a GPU.
-- **Workers.** Six scale-to-zero RunPod load-balancing endpoints, one per worker of `deploy/runpod/catalog.json`. Each runs the CUDA image with `ENCODER_IDS` (every id of its group) at 0 to 1 worker, idle 120 s.
-  - Ids share workers because the RunPod account's worker quota is 10 across every endpoint.
-  - `deploy/runpod/serverless.py` creates the endpoints and prints the `ORIGIN_*` lines for `wrangler.toml`.
+- **Placement** (`docs/PLACEMENT.md`): three endpoint types, `te-small` (cards up to an RTX 4090), `te-standard` (an RTX 4090 up to 80 GB) and `te-large` (an RTX PRO 6000 or greater), each a scale-to-zero RunPod load-balancing endpoint at 0 to 1 worker, idle 120 s. An endpoint serves several encoders and loads each on its first request, evicting the least recently used within its card. https://text-encoding.media.gia.sh/admin monitors and controls it.
 
-  | worker | ids | weights | GPU pools |
+  | endpoint | encoders | GPU need | cards |
   |---|---|---|---|
-  | te-small | t5-base, byt5 ×2, CLIP-L ×3, CLIP bigG, CLIP-H/14 DFN5B, Gemma 2 2B | 27 GB | 24–32 GB |
-  | te-t5 | UMT5-XXL, T5 v1.1 XXL | 42 GB (f32 files) | 48 GB |
-  | te-qwen4b | Z-Image, FLUX.2 klein 4B, Lingbot, H3 recovered 8B | 36 GB | 48 / 80 GB |
-  | te-qwen7b | Qwen2.5-VL 7B ×2, Qwen3 8B | 47 GB | 80 GB |
-  | te-gemma | Gemma 4, Gemma 3 12B | 73 GB | 80 GB |
-  | te-xl | Qwen3-VL 32B, Mistral Small 3.1 24B | 115 GB | 141 GB |
+  | te-small | 18: UMT5, T5 XXL, t5-base, Gemma 2 2B, the Qwen 4B / 7B / 8B ids, byt5 ×2, CLIP ×5 | 117 GB, on demand | RTX 3090 / A5000 / 4090 |
+  | te-standard | Gemma 4, Gemma 3 12B, Mistral Small 3.1 24B | 91 GB, on demand | 48–80 GB |
+  | te-large | Qwen3-VL 32B | 56 GB, resident | RTX PRO 6000, H200 |
 
-- **Weights.** A worker reads nothing from a volume.
-  1. At boot the entrypoint fetches `/_weights/plan/<worker>` from the gateway.
-  2. weights-rs pulls each listed `/_weights/obj/<R2 key>`: R2 `fv-weights` through the Worker's binding, only catalog keys, Range GETs, with `x-weights-token`.
-  3. Files land in `/models/<naming::dir_name(id)>/`, SHA-256-checked where the catalog has a hash.
-
-  The Hugging Face sources are staged add-only in `fv-weights/weights/text-encoders/20261216/<slug>/`, each with a `sha256.txt` (hashes checked against the Hub's while streaming). The rest come from the engines' existing trees.
-- **Cold start.** A cold worker fetches its whole group's weights, then loads every id. Expect minutes, not seconds. While a worker starts, the gateway retries for `COLD_START_S` (90 s), then answers 503 with `Retry-After: 15`, and callers retry.
+- **Weights.** A worker reads nothing from a volume. Before an id's first load the server fetches `/_weights/plan/<id>` from the gateway and hands it to weights-rs, which pulls each `/_weights/obj/<R2 key>` (R2 `fv-weights` through the Worker's binding, catalog keys only, Range GETs, `x-weights-token`) into `/models/<naming::dir_name(id)>/`, SHA-256-checked where the catalog has a hash. The Hugging Face sources are staged add-only in `fv-weights/weights/text-encoders/20261216/<slug>/` with a `sha256.txt`; the rest come from the engines' existing trees.
+- **Cold start.** A cold worker fetches and loads its preload list before it answers `/ping`; any other id costs its fetch and load on its first request (`docs/runs/2026-12-16-runpod-placement`: Qwen3-VL 32B 154 s from cold, Gemma 4 190 s, UMT5 336 s). The gateway retries for `COLD_START_S` (90 s), then answers 503 with `Retry-After: 15`; a connection held past ~300 s is dropped, and the retry finds the encoder loaded.
 - **Limits.**
   - RunPod's load balancer caps a request or response at 30 MB. The Gemma ids return 49 stacked states (~376 KB a token), so prompts over ~75 tokens cannot come back through it.
   - T5-11B (`t5-11b/cosmos@v1`) has no staged weights and is not deployed: it answers 501.
+  - Weights through the gateway arrived at ~70 MB/s per worker on RunPod (UMT5's 22.7 GB in 313 s): the fetch, not the load, is most of an on-demand cold load.
 
 ## Going live checklist (historical)
 
