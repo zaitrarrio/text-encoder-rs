@@ -30,7 +30,7 @@ id = "a2583ccc54174d568004569e1993b1c3"
 COLD_START_S = "90"
 # The image /admin's apply puts on the endpoints (publish-images.yml builds
 # it; cuda-<commit> tags are immutable). Secret ADMIN_TOKEN guards /admin/api.
-WORKER_IMAGE = "ghcr.io/zaitrarrio/text-encoder-rs:cuda-68a3b6565416bf34711d224d09cb1f21e578707d"
+WORKER_IMAGE = "ghcr.io/zaitrarrio/text-encoder-rs:cuda-36e8a899ab7c687d07accb5cad854b81931ef006"
 # Before the first apply from /admin, ids route by these vars.
 # RunPod load-balancing endpoints (deploy/runpod/serverless.py, 2026-12-16).
 ORIGIN_T5_BASE_STABLE_AUDIO_V1 = "https://1hfkv09e7dm7ki.api.runpod.ai"  # te-small
