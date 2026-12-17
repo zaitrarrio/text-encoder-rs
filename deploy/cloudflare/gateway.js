@@ -25,13 +25,22 @@
 // Check-ins are answered here from the registry, so they never wake a GPU.
 //
 // Weights for the workers (deploy/runpod/catalog.json): a worker's
-// entrypoint reads GET /_weights/plan/<id> and fetches the listed
-// /_weights/obj/<R2 key> URLs with weights-rs (Range GETs through the
-// WEIGHTS binding to R2 fv-weights). Both need `x-weights-token:
-// <WEIGHTS_TOKEN>` (Worker secret); only keys in the catalog are served.
+// entrypoint reads GET /_weights/plan/<id> and fetches the listed files with
+// weights-rs. With WEIGHTS_CACHE_URL (var) and WEIGHTS_CACHE_SIGN_KEY (the
+// cache's SIGN_KEY, secret) each line is weights-rs's cache Worker
+// (`weights-cache`: 16 MiB pieces in sharded Durable Objects, R2 behind
+// them) with a `fallback=` that weights-rs switches to when the cache fails:
+// a presigned R2 GET when the R2 S3 credentials are set (secrets
+// R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY, var R2_ACCOUNT_ID), else
+// /_weights/obj/<R2 key> here. Without the cache, the line is
+// /_weights/obj/<R2 key> alone (Range GETs through the WEIGHTS binding to R2
+// fv-weights). The plan and /_weights/obj need `x-weights-token:
+// <WEIGHTS_TOKEN>` (Worker secret); only catalog keys are listed or served.
+// A plan holds credentials until its URLs expire: never logged.
 
 import catalog from "../runpod/catalog.json" with { type: "json" };
 import { admin, originFor } from "./admin.js";
+import { cacheUrl, r2Presigner } from "./presign.js";
 
 const CATALOG_KEYS = new Set(
   Object.values(catalog.encoders).flatMap((e) => e.files.map((f) => f.key)),
@@ -171,6 +180,37 @@ function authorized(request, env) {
   return ok;
 }
 
+const cacheOn = (env) => !!(env.WEIGHTS_CACHE_URL && env.WEIGHTS_CACHE_SIGN_KEY);
+
+// R2 is add-only, so an object's etag is read once per isolate.
+const ETAGS = new Map();
+export const forgetEtags = () => ETAGS.clear();
+async function etagOf(env, key) {
+  if (!ETAGS.has(key)) {
+    const head = await env.WEIGHTS.head(key);
+    if (!head) throw new Error(`R2 has no ${key}`);
+    ETAGS.set(key, { etag: head.etag, size: head.size });
+  }
+  return ETAGS.get(key);
+}
+
+// One weights-rs plan line: `SOURCE SIZE DEST [sha256=HEX] [fallback=SOURCE]`.
+async function planLine(env, url, f, prefix) {
+  const gateway = `${url.origin}/_weights/obj/${f.key}`;
+  const tail = [f.sha256 ? `sha256=${f.sha256}` : ""];
+  let src = gateway;
+  if (cacheOn(env)) {
+    const { etag, size } = await etagOf(env, f.key);
+    if (size !== f.size) throw new Error(`${f.key}: R2 has ${size} bytes, the catalog ${f.size}`);
+    const hours = Number(env.WEIGHTS_CACHE_HOURS) || 12;
+    const exp = Math.floor(Date.now() / 1000) + Math.round(hours * 3600);
+    src = await cacheUrl({ base: env.WEIGHTS_CACHE_URL, key: f.key, exp, size, etag, secret: env.WEIGHTS_CACHE_SIGN_KEY });
+    const presign = r2Presigner(env);
+    tail.push(`fallback=${presign ? await presign(f.key) : gateway}`);
+  }
+  return [src, f.size, prefix + f.dest, ...tail].filter(Boolean).join(" ");
+}
+
 // GET /_weights/plan/<worker | id>: weights-rs plan lines for its files.
 // GET|HEAD /_weights/obj/<key>: one catalog object, Range honoured.
 export async function weights(request, env, url) {
@@ -186,13 +226,20 @@ export async function weights(request, env, url) {
       ? worker.ids.map((id) => [catalog.encoders[id], `${dirName(id)}/`])
       : [[catalog.encoders[name], ""]];
     if (!parts[0][0]) return json({ error: "no weights for that worker or encoder" }, 404);
-    const lines = parts.flatMap(([entry, prefix]) =>
-      entry.files.map((f) => {
-        const src = `${url.origin}/_weights/obj/${f.key}`;
-        return [src, f.size, prefix + f.dest, f.sha256 ? `sha256=${f.sha256}` : ""].join(" ").trim();
-      }),
-    );
-    return new Response(lines.join("\n") + "\n", { headers: { "content-type": "text/plain" } });
+    const files = parts.flatMap(([entry, prefix]) => entry.files.map((f) => [f, prefix]));
+    let lines;
+    try {
+      lines = await Promise.all(files.map(([f, prefix]) => planLine(env, url, f, prefix)));
+    } catch (e) {
+      return json({ error: String(e.message || e) }, 502);
+    }
+    return new Response(lines.join("\n") + "\n", {
+      headers: {
+        "content-type": "text/plain",
+        "cache-control": "no-store",
+        "x-weights-source": cacheOn(env) ? (r2Presigner(env) ? "cache+r2" : "cache+gateway") : "gateway",
+      },
+    });
   }
   if (rest.startsWith("obj/")) {
     const key = rest.slice("obj/".length);
