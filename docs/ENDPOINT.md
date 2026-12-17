@@ -150,7 +150,7 @@ paths from the id (`route(encoder_id, action)`).
 - **Limits.**
   - RunPod's load balancer caps a request or response at 30 MB. The Gemma ids return 49 stacked states (~376 KB a token), so prompts over ~75 tokens cannot come back through it.
   - T5-11B (`t5-11b/cosmos@v1`) has no staged weights and is not deployed: it answers 501.
-  - Weights through the gateway arrived at ~70 MB/s per worker on RunPod (UMT5's 22.7 GB in 313 s): the fetch, not the load, is most of an on-demand cold load. weights-rs measured its cache at 6 GB in 4.7-5.7 s against R2's 11.2-13.6 s once the shards are filled (RTX 4090 EU-RO-1, its `docs/runs/2026-12-16-runpod-weights-cache-rust-do`); not yet measured from an encoder worker. The fallback was checked from the agent sandbox: cache URLs refused with 403, all files fetched again from `/_weights/obj`, SHA-256 OK.
+  - Weights through the gateway arrived at ~70 MB/s per worker on RunPod (UMT5's 22.7 GB in 313 s): the fetch, not the load, is most of an on-demand cold load. weights-rs measured its cache at 6 GB in 4.7-5.7 s against R2's 11.2-13.6 s once the shards are filled (RTX 4090 EU-RO-1, its `docs/runs/2026-12-16-runpod-weights-cache-rust-do`); not yet measured from an encoder worker. The fallback was checked from the agent sandbox: cache URLs refused with 403, all files fetched again from `/_weights/obj`, SHA-256 OK. Through the cache from the agent sandbox (2026-12-17, weights-rs v0.5.0 `-j 32`, t5-base 0.89 GB): 9.6 s filling the shards, 4.0 s from them, SHA-256 OK. weights-cache's `SIGN_KEY` was rotated that day to a value shared with the gateway's `WEIGHTS_CACHE_SIGN_KEY` (plans signed before then no longer verify).
 
 ## Going live checklist (historical)
 
