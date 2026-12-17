@@ -85,3 +85,26 @@ test("every catalog id is a registered encoder", async () => {
   const listed = (await (await call("/v1/encoders")).json()).encoders.map((e) => e.encoder_id);
   for (const id of Object.keys(catalog.encoders)) assert.ok(listed.includes(id), id);
 });
+
+test("check-ins take AUTH_TOKEN or a token of AUTH_TOKENS_EXTRA, nothing else", async () => {
+  const extra = "extra-token-yyyyyyyyyyyyyyyy";
+  const deployed = { ORIGIN_T5_BASE_STABLE_AUDIO_V1: "https://origin.example" };
+  const e = { ...env, ...deployed, AUTH_TOKENS_EXTRA: `short, ${extra}` };
+  const checkin = (token) =>
+    gateway.fetch(new Request("https://text-encoding.media.gia.sh/v1/t5-base/stable-audio@v1/checkin", {
+      method: "POST",
+      headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      body: JSON.stringify({ client: "test" }),
+    }), e);
+  assert.equal((await checkin(env.AUTH_TOKEN)).status, 200);
+  assert.equal((await checkin(extra)).status, 200);
+  assert.equal((await checkin("short")).status, 401);
+  assert.equal((await checkin("")).status, 401);
+  assert.equal((await checkin(extra + "x")).status, 401);
+  const plain = (token) =>
+    gateway.fetch(new Request("https://text-encoding.media.gia.sh/v1/t5-base/stable-audio@v1/checkin", {
+      method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+      body: JSON.stringify({ client: "test" }),
+    }), { ...env, ...deployed });
+  assert.equal((await plain(extra)).status, 401);
+});
