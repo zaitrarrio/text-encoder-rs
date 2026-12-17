@@ -23,6 +23,7 @@
 //!
 //! Env: PORT=8790, BACKEND=mock|cuda|cpu|tpu, DEVICE=cpu|cuda|cuda:N,
 //! MODEL_DIR, TOKENIZER_PATH, CONFIG_PATH, DTYPE=bf16|f32, ENCODER_ID,
+//! ENCODER_IDS (several encoders, MODEL_DIR/<naming::dir_name(id)>/ each),
 //! TPU_ARTIFACT_DIR, PJRT_PLUGIN_PATH, CACHE=memory|redis, REDIS_HOST,
 //! REDIS_PORT, AUTH_TOKEN, BATCH_WINDOW_MS, MAX_BATCH, TTL_S,
 //! MOCK_LATENCY_MS.
@@ -42,6 +43,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+mod residency;
+
+/// An ENCODER_IDS worker's residency, for `GET /v1/residency`.
+static RESIDENCY: std::sync::OnceLock<Arc<residency::Residency>> = std::sync::OnceLock::new();
+
 /// `ENCODER_ID`, legacy ids mapped to the current ones.
 #[allow(dead_code)]
 fn encoder_id_env(default: &str) -> String {
@@ -50,6 +56,242 @@ fn encoder_id_env(default: &str) -> String {
 
 fn env_or(key: &str, default: &str) -> String {
     std::env::var(key).unwrap_or_else(|_| default.to_string())
+}
+
+/// One encoder of a preset kind from its model directory.
+#[cfg(feature = "encoder")]
+fn open_cuda(
+    id: &str,
+    kind: &str,
+    model_dir: &std::path::Path,
+    tokenizer: &std::path::Path,
+    config: Option<&std::path::Path>,
+    device: encoder_cuda::DeviceKind,
+    bf16: bool,
+) -> Result<Arc<dyn Encoder>> {
+    let id = id.to_string();
+    Ok(match kind {
+        "qwen3vl" => Arc::from(encoder_cuda::open_qwen(
+            id,
+            tokenizer,
+            model_dir,
+            encoder_cuda::QwenConfig::h3(),
+            device,
+            bf16,
+        )?),
+        "gemma4" => Arc::from(encoder_cuda::open_gemma(
+            id,
+            tokenizer,
+            model_dir,
+            encoder_cuda::GemmaConfig::ltx25(),
+            device,
+            bf16,
+        )?),
+        "umt5" | "t5" => {
+            let config = config
+                .map(std::path::Path::to_path_buf)
+                .unwrap_or_else(|| model_dir.join("config.json"));
+            let cfg = if config.exists() {
+                encoder_cuda::Umt5Config::from_hf_json(
+                    &std::fs::read_to_string(&config)
+                        .map_err(|e| Error::Msg(format!("config {}: {e}", config.display())))?,
+                )?
+            } else if id.starts_with("t5-11b/") {
+                encoder_cuda::Umt5Config::t5_11b()
+            } else if kind == "t5" {
+                encoder_cuda::Umt5Config::t5_xxl()
+            } else {
+                encoder_cuda::Umt5Config::xxl()
+            };
+            Arc::from(encoder_cuda::open_umt5(
+                id, tokenizer, model_dir, cfg, device, bf16,
+            )?)
+        }
+        // The newer presets: architecture, template, taps and rows all
+        // come from the kind (config.json beside the weights is read for
+        // the T5 / CLIP kinds).
+        other => Arc::from(encoder_cuda::open_kind(
+            other, id, tokenizer, model_dir, device,
+        )?),
+    })
+}
+
+/// `ENCODER_IDS=a,b,…`: one worker serving several encoders, each from
+/// `MODEL_DIR/<naming::dir_name(id)>/` with its tokenizer.json (and
+/// config.json) beside the weights, through a `Residency`:
+///
+/// - `ENCODER_PRELOAD`: `all` (default), `none` or a list; loaded at boot,
+///   in order, while they fit (the listener binds after them). The rest
+///   load on their first request, evicting the least recently used.
+/// - `ENCODER_GPU_GB=id=GB,…`: each id's device bytes (the placement's
+///   estimate); otherwise the weights' size on disk, until measured.
+/// - `GPU_BUDGET_GB`: what the resident encoders may take (default: 92 %
+///   of the device less 1.5 GB for the context and activations).
+/// - `ENCODER_PIN=a,…`: never evicted.
+/// - `WEIGHTS_PLAN_BASE` (+ `WEIGHTS_TOKEN`): an id's weights are fetched
+///   from `<base><id>` with weights-rs before its first load (files already
+///   at their size are kept).
+#[cfg(feature = "encoder")]
+fn multi_encoder(
+    ids: &str,
+    model_dir: PathBuf,
+    device: encoder_cuda::DeviceKind,
+    bf16: bool,
+) -> Result<Vec<Arc<dyn Encoder>>> {
+    let mut presets = Vec::new();
+    for id in ids.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        let id = naming::canonical(id).to_string();
+        let p = encoder_cuda::PRESETS
+            .iter()
+            .find(|p| p.id == id)
+            .ok_or_else(|| Error::Msg(format!("ENCODER_IDS: unknown id {id}")))?;
+        presets.push(*p);
+    }
+    let order: Vec<String> = presets.iter().map(|p| p.id.to_string()).collect();
+    let list = |key: &str| -> Vec<String> {
+        env_or(key, "")
+            .split(',')
+            .map(|s| naming::canonical(s.trim()).to_string())
+            .filter(|s| !s.is_empty())
+            .collect()
+    };
+    let estimates = residency::parse_estimates(&env_or("ENCODER_GPU_GB", ""))?;
+    let cuda_index = match device {
+        encoder_cuda::DeviceKind::Cuda(i) => Some(i),
+        encoder_cuda::DeviceKind::Cpu => None,
+    };
+    let total = cuda_index
+        .and_then(encoder_cuda::device_memory)
+        .map(|(_, t)| t);
+    let budget = match std::env::var("GPU_BUDGET_GB") {
+        Ok(gb) => {
+            (gb.parse::<f64>()
+                .map_err(|_| Error::Msg(format!("GPU_BUDGET_GB {gb:?}")))?
+                * 1e9) as u64
+        }
+        Err(_) => total.map_or(u64::MAX, |t| {
+            ((t as f64 * 0.92) as u64).saturating_sub(1_500_000_000)
+        }),
+    };
+    let kinds: HashMap<String, &'static str> =
+        presets.iter().map(|p| (p.id.to_string(), p.kind)).collect();
+    let open_dir = model_dir.clone();
+    let res = residency::Residency::new(
+        order.clone(),
+        &estimates,
+        &list("ENCODER_PIN"),
+        budget,
+        total,
+        Box::new(move |id: &str| {
+            let dir = open_dir.join(naming::dir_name(id));
+            let kind = kinds
+                .get(id)
+                .ok_or_else(|| Error::UnknownEncoder(id.to_string()))?;
+            open_cuda(
+                id,
+                kind,
+                &dir,
+                &dir.join("tokenizer.json"),
+                None,
+                device,
+                bf16,
+            )
+        }),
+        Box::new(move |id: &str| fetch_weights(id, &model_dir.join(naming::dir_name(id)))),
+        Box::new(move || {
+            cuda_index
+                .and_then(encoder_cuda::device_memory)
+                .map(|(f, _)| f)
+        }),
+    );
+    let preload = match env_or("ENCODER_PRELOAD", "all").as_str() {
+        "all" => order.clone(),
+        "none" => Vec::new(),
+        _ => list("ENCODER_PRELOAD"),
+    };
+    println!(
+        "residency: {} encoders, budget {}, preloading {}",
+        order.len(),
+        if budget == u64::MAX {
+            "unlimited".to_string()
+        } else {
+            format!("{:.1} GB", budget as f64 / 1e9)
+        },
+        preload.len()
+    );
+    for (id, why) in res.preload(&preload) {
+        println!("residency: {id} not preloaded: {why}");
+    }
+    let _ = RESIDENCY.set(res.clone());
+    Ok(presets
+        .iter()
+        .map(|p| {
+            Arc::new(residency::Lazy::new(p.id, p.dim, p.max_tokens, res.clone()))
+                as Arc<dyn Encoder>
+        })
+        .collect())
+}
+
+/// Make an id's weights local: with `WEIGHTS_PLAN_BASE` set, its plan is
+/// fetched (once per process) and handed to weights-rs; returns the bytes
+/// of its safetensors files in `dir`.
+#[cfg(feature = "encoder")]
+fn fetch_weights(id: &str, dir: &std::path::Path) -> Result<Option<u64>> {
+    use std::process::Command;
+    static FETCHED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let base = env_or("WEIGHTS_PLAN_BASE", "");
+    let done = FETCHED
+        .lock()
+        .map(|f| f.iter().any(|d| d == id))
+        .unwrap_or(false);
+    if !base.is_empty() && !done {
+        let token = std::env::var("WEIGHTS_TOKEN")
+            .map_err(|_| Error::Msg("WEIGHTS_PLAN_BASE needs WEIGHTS_TOKEN".into()))?;
+        std::fs::create_dir_all(dir)?;
+        let plan = std::env::temp_dir().join(format!("plan-{}", naming::dir_name(id)));
+        let header = format!("x-weights-token: {token}");
+        let run = |cmd: &mut Command, what: &str| -> Result<()> {
+            let status = cmd.status()?;
+            if status.success() {
+                Ok(())
+            } else {
+                Err(Error::Msg(format!("{what} for {id} failed: {status}")))
+            }
+        };
+        run(
+            Command::new("curl")
+                .args(["-fsS", "--retry", "5", "--retry-all-errors", "-H"])
+                .arg(&header)
+                .arg("-o")
+                .arg(&plan)
+                .arg(format!("{base}{id}")),
+            "the weights plan",
+        )?;
+        run(
+            Command::new("weights")
+                .args(["-j", &env_or("WEIGHTS_JOBS", "32"), "-H"])
+                .arg(&header)
+                .arg("plan")
+                .arg(&plan)
+                .arg("--root")
+                .arg(dir),
+            "weights-rs",
+        )?;
+        let _ = std::fs::remove_file(&plan);
+        if let Ok(mut f) = FETCHED.lock() {
+            f.push(id.to_string());
+        }
+    }
+    let bytes: u64 = std::fs::read_dir(dir)
+        .map(|rd| {
+            rd.filter_map(|e| e.ok())
+                .filter(|e| e.path().extension().is_some_and(|x| x == "safetensors"))
+                .filter_map(|e| e.metadata().ok())
+                .map(|m| m.len())
+                .sum()
+        })
+        .unwrap_or(0);
+    Ok((bytes > 0).then_some(bytes))
 }
 
 fn build_encoders(backend: &str) -> Result<Vec<Arc<dyn Encoder>>> {
@@ -106,6 +348,17 @@ fn build_encoders(backend: &str) -> Result<Vec<Arc<dyn Encoder>>> {
                     std::env::var("MODEL_DIR")
                         .map_err(|_| Error::Msg("BACKEND=cuda needs MODEL_DIR".into()))?,
                 );
+                let device = encoder_cuda::DeviceKind::parse(&env_or(
+                    "DEVICE",
+                    if backend == "cpu" { "cpu" } else { "cuda" },
+                ))?;
+                let bf16 = env_or("DTYPE", "bf16") == "bf16";
+                // ENCODER_IDS=a,b,…: one worker serving several encoders
+                // (multi_encoder).
+                let ids = env_or("ENCODER_IDS", "");
+                if !ids.trim().is_empty() {
+                    return multi_encoder(&ids, model_dir, device, bf16);
+                }
                 let tokenizer = PathBuf::from(env_or(
                     "TOKENIZER_PATH",
                     model_dir
@@ -113,14 +366,9 @@ fn build_encoders(backend: &str) -> Result<Vec<Arc<dyn Encoder>>> {
                         .to_str()
                         .unwrap_or("tokenizer.json"),
                 ));
-                let device = encoder_cuda::DeviceKind::parse(&env_or(
-                    "DEVICE",
-                    if backend == "cpu" { "cpu" } else { "cuda" },
-                ))?;
-                let bf16 = env_or("DTYPE", "bf16") == "bf16";
                 // ENCODER_KIND = a preset kind (encoder_cuda::PRESETS:
                 // umt5, t5, qwen3vl, gemma4, gemma-3-12b, …); default from
-                // the ENCODER_ID alias, else umt5.
+                // the ENCODER_ID, else umt5.
                 let kind = env_or("ENCODER_KIND", "");
                 let kind = if kind.is_empty() {
                     let id = encoder_id_env("");
@@ -132,75 +380,24 @@ fn build_encoders(backend: &str) -> Result<Vec<Arc<dyn Encoder>>> {
                 } else {
                     kind
                 };
-                let encoder: Arc<dyn Encoder> = match kind.as_str() {
-                    "qwen3vl" => Arc::from(encoder_cuda::open_qwen(
-                        encoder_id_env("qwen3-vl-32b/h3@v1"),
-                        &tokenizer,
-                        &model_dir,
-                        encoder_cuda::QwenConfig::h3(),
-                        device,
-                        bf16,
-                    )?),
-                    "gemma4" => Arc::from(encoder_cuda::open_gemma(
-                        encoder_id_env("gemma-4-12b/ltx2.5@v1"),
-                        &tokenizer,
-                        &model_dir,
-                        encoder_cuda::GemmaConfig::ltx25(),
-                        device,
-                        bf16,
-                    )?),
-                    "umt5" | "t5" => {
-                        let cfg = match std::env::var("CONFIG_PATH") {
-                            Ok(p) => encoder_cuda::Umt5Config::from_hf_json(
-                                &std::fs::read_to_string(&p)
-                                    .map_err(|e| Error::Msg(format!("CONFIG_PATH {p}: {e}")))?,
-                            )?,
-                            Err(_) => {
-                                let candidate = model_dir.join("config.json");
-                                if candidate.exists() {
-                                    encoder_cuda::Umt5Config::from_hf_json(
-                                        &std::fs::read_to_string(&candidate)?,
-                                    )?
-                                } else if encoder_id_env("").starts_with("t5-11b/") {
-                                    encoder_cuda::Umt5Config::t5_11b()
-                                } else if kind == "t5" {
-                                    encoder_cuda::Umt5Config::t5_xxl()
-                                } else {
-                                    encoder_cuda::Umt5Config::xxl()
-                                }
-                            }
-                        };
-                        let default_id = if kind == "t5" {
-                            "t5-v1.1-xxl/default@v1"
-                        } else {
-                            "umt5-xxl/wan@v1"
-                        };
-                        Arc::from(encoder_cuda::open_umt5(
-                            encoder_id_env(default_id),
-                            &tokenizer,
-                            &model_dir,
-                            cfg,
-                            device,
-                            bf16,
-                        )?)
-                    }
-                    // The newer presets: architecture, template, taps and
-                    // rows all come from the kind (config.json beside the
-                    // weights is read for the T5 / CLIP kinds).
-                    other => {
-                        let default_id = encoder_cuda::presets::by_kind(other)
-                            .map_or(other, |p| p.id)
-                            .to_string();
-                        Arc::from(encoder_cuda::open_kind(
-                            other,
-                            encoder_id_env(&default_id),
-                            &tokenizer,
-                            &model_dir,
-                            device,
-                        )?)
-                    }
+                let default_id = match kind.as_str() {
+                    "qwen3vl" => "qwen3-vl-32b/h3@v1",
+                    "gemma4" => "gemma-4-12b/ltx2.5@v1",
+                    "t5" => "t5-v1.1-xxl/default@v1",
+                    "umt5" => "umt5-xxl/wan@v1",
+                    other => encoder_cuda::presets::by_kind(other).map_or(other, |p| p.id),
                 };
-                Ok(vec![encoder])
+                let id = encoder_id_env(default_id);
+                let config = std::env::var("CONFIG_PATH").ok().map(PathBuf::from);
+                Ok(vec![open_cuda(
+                    &id,
+                    &kind,
+                    &model_dir,
+                    &tokenizer,
+                    config.as_deref(),
+                    device,
+                    bf16,
+                )?])
             }
             #[cfg(not(feature = "encoder"))]
             Err(Error::Msg(
@@ -377,6 +574,14 @@ fn handle(app: &App, stream: TcpStream) -> Result<()> {
                 ),
             )
         }
+        ("GET", "/v1/residency") => match RESIDENCY.get() {
+            Some(r) => send_json(&mut writer, 200, &r.status_json()),
+            None => send_json(
+                &mut writer,
+                404,
+                "{\"error\":\"not a multi-encoder worker\"}",
+            ),
+        },
         ("GET", "/metrics") => {
             let mut body = app.service.metrics().to_json();
             body.insert_str(

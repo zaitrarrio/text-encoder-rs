@@ -132,7 +132,27 @@ paths from the id (`route(encoder_id, action)`).
   The Rust client is plain-HTTP (std-only); the Python client speaks
   HTTPS to the public hostname.
 
-## Going live checklist
+## How it is deployed (2026-12-16)
+
+- **Gateway.** The Worker `text-encoding-gateway` (`deploy/cloudflare/`, a custom domain on the `gia.sh` zone) routes `/v1/{id}/…` to the endpoint the applied placement names for the id (KV `PLACEMENT`; before the first apply, the `ORIGIN_*` vars).
+  - Secrets: `AUTH_TOKEN` (callers), `RUNPOD_API_KEY` (swapped in for `*.api.runpod.ai` origins), `WEIGHTS_TOKEN` (workers) and `ADMIN_TOKEN` (`/admin`).
+  - Check-ins and per-id health are answered by the gateway itself and never wake a GPU.
+- **Placement** (`docs/PLACEMENT.md`): three endpoint types, `te-small` (cards up to an RTX 4090), `te-standard` (an RTX 4090 up to 80 GB) and `te-large` (an RTX PRO 6000 or greater), each a scale-to-zero RunPod load-balancing endpoint at 0 to 1 worker, idle 120 s. An endpoint serves several encoders and loads each on its first request, evicting the least recently used within its card. https://text-encoding.media.gia.sh/admin monitors and controls it.
+
+  | endpoint | encoders | GPU need | cards |
+  |---|---|---|---|
+  | te-small | 18: UMT5, T5 XXL, t5-base, Gemma 2 2B, the Qwen 4B / 7B / 8B ids, byt5 ×2, CLIP ×5 | 117 GB, on demand | RTX 3090 / A5000 / 4090 |
+  | te-standard | Gemma 4, Gemma 3 12B, Mistral Small 3.1 24B | 91 GB, on demand | 48–80 GB |
+  | te-large | Qwen3-VL 32B | 56 GB, resident | RTX PRO 6000, H200 |
+
+- **Weights.** A worker reads nothing from a volume. Before an id's first load the server fetches `/_weights/plan/<id>` from the gateway and hands it to weights-rs, which pulls each `/_weights/obj/<R2 key>` (R2 `fv-weights` through the Worker's binding, catalog keys only, Range GETs, `x-weights-token`) into `/models/<naming::dir_name(id)>/`, SHA-256-checked where the catalog has a hash. The Hugging Face sources are staged add-only in `fv-weights/weights/text-encoders/20261216/<slug>/` with a `sha256.txt`; the rest come from the engines' existing trees.
+- **Cold start.** A cold worker fetches and loads its preload list before it answers `/ping`; any other id costs its fetch and load on its first request (`docs/runs/2026-12-16-runpod-placement`: Qwen3-VL 32B 154 s from cold, Gemma 4 190 s, UMT5 336 s). The gateway retries for `COLD_START_S` (90 s), then answers 503 with `Retry-After: 15`; a connection held past ~300 s is dropped, and the retry finds the encoder loaded.
+- **Limits.**
+  - RunPod's load balancer caps a request or response at 30 MB. The Gemma ids return 49 stacked states (~376 KB a token), so prompts over ~75 tokens cannot come back through it.
+  - T5-11B (`t5-11b/cosmos@v1`) has no staged weights and is not deployed: it answers 501.
+  - Weights through the gateway arrived at ~70 MB/s per worker on RunPod (UMT5's 22.7 GB in 313 s): the fetch, not the load, is most of an on-demand cold load.
+
+## Going live checklist (historical)
 
 0. Publish images: dispatch `.github/workflows/publish-images.yml`
    so `ghcr.io/zaitrarrio/text-encoder-rs:cuda` exists. One image for

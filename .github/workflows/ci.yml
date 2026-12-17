@@ -57,7 +57,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # The runner's engine: no moby/buildkit pull from Docker Hub.
       - uses: docker/setup-buildx-action@v3
+        with:
+          driver: docker
       - name: Build cpu image (no push)
         uses: docker/build-push-action@v6
         with:
@@ -65,10 +68,8 @@ jobs:
           file: Dockerfile.cpu
           push: false
           tags: ghcr.io/zaitrarrio/text-encoder-rs:cpu
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-      # Publishing to GHCR is manual dispatch (publish-images.yml);
-      # the cuda/tpu images are not built in CI.
+      # The CUDA image is built (and on main pushed) by publish-images.yml;
+      # the tpu image is not built in CI.
 
   python-client:
     runs-on: ubuntu-latest
@@ -81,3 +82,14 @@ jobs:
         run: pip install numpy jax safetensors "tokenizers>=0.15,<1"
       - name: Python client tests
         run: python -m unittest discover -s clients/python/tests -v
+
+  gateway:
+    name: gateway (node)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Gateway tests
+        run: node --test deploy/cloudflare/*.test.mjs deploy/placement/*.test.mjs

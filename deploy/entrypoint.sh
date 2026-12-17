@@ -7,6 +7,12 @@
 #   2. Set MODEL_URL to a .tar / .tar.gz URL; if the target dir is empty the
 #      archive is downloaded and extracted there on first start. Set
 #      MODEL_URL_SHA256 to verify the archive before extracting.
+#   3. Set WEIGHTS_PLAN_URL (the gateway's /_weights/plan/<encoder id>) and
+#      WEIGHTS_TOKEN: the plan lists the encoder's R2 objects as
+#      `URL SIZE DEST [sha256=HEX]` lines and weights-rs fetches them into
+#      $MODEL_DIR (ranged, parallel, resumable, hashed where the plan has a
+#      hash). Files already at their size are kept, so a warm worker
+#      fetches nothing. The token goes as a header and is never printed.
 set -eu
 
 download_dir="${MODEL_DIR:-${TPU_ARTIFACT_DIR:-/models}}"
@@ -28,6 +34,20 @@ if [ -n "${MODEL_URL:-}" ]; then
         trap - EXIT INT TERM
         echo "entrypoint: weights ready in $download_dir"
     fi
+fi
+
+if [ -n "${WEIGHTS_PLAN_URL:-}" ]; then
+    : "${WEIGHTS_TOKEN:?WEIGHTS_PLAN_URL needs WEIGHTS_TOKEN}"
+    mkdir -p "$download_dir"
+    plan="$(mktemp /tmp/weights-plan.XXXXXX)"
+    echo "entrypoint: fetching the weights plan for ${ENCODER_ID:-?}"
+    curl -fsS --retry 5 --retry-all-errors -H "x-weights-token: $WEIGHTS_TOKEN" \
+        -o "$plan" "$WEIGHTS_PLAN_URL"
+    start=$(date +%s)
+    weights -j "${WEIGHTS_JOBS:-32}" -H "x-weights-token: $WEIGHTS_TOKEN" \
+        plan "$plan" --root "$download_dir"
+    rm -f "$plan"
+    echo "entrypoint: weights ready in $download_dir after $(( $(date +%s) - start )) s"
 fi
 
 exec "$@"
