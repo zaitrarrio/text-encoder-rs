@@ -38,7 +38,7 @@ WEIGHTS_CACHE_URL = "https://weights-cache.maximalize.workers.dev"
 R2_ACCOUNT_ID = "0cd06fd37ee4e07de370821cb3852a8a"
 # The image /admin's apply puts on the endpoints (publish-images.yml builds
 # it; cuda-<commit> tags are immutable). Secret ADMIN_TOKEN guards /admin/api.
-WORKER_IMAGE = "ghcr.io/zaitrarrio/text-encoder-rs:cuda-36e8a899ab7c687d07accb5cad854b81931ef006"
+WORKER_IMAGE = "ghcr.io/zaitrarrio/text-encoder-rs:cuda-3dc055806258dcd03bb4f3c3d22b21c253c49a45"
 # Before the first apply from /admin, ids route by these vars.
 # RunPod load-balancing endpoints (deploy/runpod/serverless.py, 2026-12-16).
 ORIGIN_T5_BASE_STABLE_AUDIO_V1 = "https://1hfkv09e7dm7ki.api.runpod.ai"  # te-small
