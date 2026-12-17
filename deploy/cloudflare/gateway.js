@@ -25,12 +25,18 @@
 //
 // Weights for the workers (deploy/runpod/catalog.json): a worker's
 // entrypoint reads GET /_weights/plan/<id> and fetches the listed
-// /_weights/obj/<R2 key> URLs with weights-rs (Range GETs through the
-// WEIGHTS binding to R2 fv-weights). Both need `x-weights-token:
-// <WEIGHTS_TOKEN>` (Worker secret); only keys in the catalog are served.
+// URLs with weights-rs. With the R2 S3 credentials set (secrets
+// R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY, var R2_ACCOUNT_ID) the plan's URLs
+// are presigned R2 GETs (6 h; R2_PRESIGN_EXPIRES), so the bytes go from R2
+// to the worker without passing through this Worker; otherwise they are
+// /_weights/obj/<R2 key> (Range GETs through the WEIGHTS binding). The plan
+// and /_weights/obj need `x-weights-token: <WEIGHTS_TOKEN>` (Worker secret);
+// only keys in the catalog are listed or served. A plan holds credentials:
+// it is never logged.
 
 import catalog from "../runpod/catalog.json" with { type: "json" };
 import { admin, originFor } from "./admin.js";
+import { r2Presigner } from "./presign.js";
 
 const CATALOG_KEYS = new Set(
   Object.values(catalog.encoders).flatMap((e) => e.files.map((f) => f.key)),
@@ -178,13 +184,22 @@ export async function weights(request, env, url) {
       ? worker.ids.map((id) => [catalog.encoders[id], `${dirName(id)}/`])
       : [[catalog.encoders[name], ""]];
     if (!parts[0][0]) return json({ error: "no weights for that worker or encoder" }, 404);
-    const lines = parts.flatMap(([entry, prefix]) =>
-      entry.files.map((f) => {
-        const src = `${url.origin}/_weights/obj/${f.key}`;
+    const presign = r2Presigner(env);
+    const now = new Date();
+    const files = parts.flatMap(([entry, prefix]) => entry.files.map((f) => [f, prefix]));
+    const lines = await Promise.all(
+      files.map(async ([f, prefix]) => {
+        const src = presign ? await presign(f.key, now) : `${url.origin}/_weights/obj/${f.key}`;
         return [src, f.size, prefix + f.dest, f.sha256 ? `sha256=${f.sha256}` : ""].join(" ").trim();
       }),
     );
-    return new Response(lines.join("\n") + "\n", { headers: { "content-type": "text/plain" } });
+    return new Response(lines.join("\n") + "\n", {
+      headers: {
+        "content-type": "text/plain",
+        "cache-control": "no-store",
+        "x-weights-source": presign ? "r2-presigned" : "gateway",
+      },
+    });
   }
   if (rest.startsWith("obj/")) {
     const key = rest.slice("obj/".length);

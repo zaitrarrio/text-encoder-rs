@@ -267,14 +267,15 @@ fn fetch_weights(id: &str, dir: &std::path::Path) -> Result<Option<u64>> {
                 .arg(format!("{base}{id}")),
             "the weights plan",
         )?;
+        // A presigned plan (R2 URLs) is its own authorization: the token
+        // goes only to the gateway's /_weights/obj/ URLs.
+        let mut weights = Command::new("weights");
+        weights.args(["-j", &env_or("WEIGHTS_JOBS", "32")]);
+        if std::fs::read_to_string(&plan)?.contains("/_weights/obj/") {
+            weights.arg("-H").arg(&header);
+        }
         run(
-            Command::new("weights")
-                .args(["-j", &env_or("WEIGHTS_JOBS", "32"), "-H"])
-                .arg(&header)
-                .arg("plan")
-                .arg(&plan)
-                .arg("--root")
-                .arg(dir),
+            weights.arg("plan").arg(&plan).arg("--root").arg(dir),
             "weights-rs",
         )?;
         let _ = std::fs::remove_file(&plan);
