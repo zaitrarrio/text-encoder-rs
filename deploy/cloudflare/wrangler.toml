@@ -25,14 +25,9 @@ id = "a2583ccc54174d568004569e1993b1c3"
 # One origin per encoder id, named by rule (encoder_core::naming::origin_var):
 # ORIGIN_ + the id upper-cased with / . - @ as _. An unset origin answers 501.
 # Secrets (wrangler secret put): AUTH_TOKEN (callers), RUNPOD_API_KEY (for
-# *.api.runpod.ai origins), WEIGHTS_TOKEN (workers fetching /_weights/*),
-# R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY (R2 S3 credentials, read-only on
-# fv-weights: with them a weights plan lists presigned R2 URLs instead of
-# /_weights/obj/ ones).
+# *.api.runpod.ai origins), WEIGHTS_TOKEN (workers fetching /_weights/*).
 # deploy/runpod/serverless.py prints the ORIGIN_* lines of its endpoints.
 COLD_START_S = "90"
-R2_ACCOUNT_ID = "0cd06fd37ee4e07de370821cb3852a8a"
-R2_BUCKET = "fv-weights"
 # The image /admin's apply puts on the endpoints (publish-images.yml builds
 # it; cuda-<commit> tags are immutable). Secret ADMIN_TOKEN guards /admin/api.
 WORKER_IMAGE = "ghcr.io/zaitrarrio/text-encoder-rs:cuda-36e8a899ab7c687d07accb5cad854b81931ef006"

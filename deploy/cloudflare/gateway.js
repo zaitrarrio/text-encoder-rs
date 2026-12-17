@@ -25,21 +25,17 @@
 //
 // Weights for the workers (deploy/runpod/catalog.json): a worker's
 // entrypoint reads GET /_weights/plan/<id> and fetches the listed
-// URLs with weights-rs. With the R2 S3 credentials set (secrets
-// R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY, var R2_ACCOUNT_ID) the plan's URLs
-// are presigned R2 GETs (6 h; R2_PRESIGN_EXPIRES), so the bytes go from R2
-// to the worker without passing through this Worker; otherwise they are
-// /_weights/obj/<R2 key> (Range GETs through the WEIGHTS binding). The plan
-// and /_weights/obj need `x-weights-token: <WEIGHTS_TOKEN>` (Worker secret);
-// only keys in the catalog are listed or served. A plan holds credentials:
-// it is never logged.
+// /_weights/obj/<R2 key> URLs with weights-rs (Range GETs through the
+// WEIGHTS binding to R2 fv-weights, with the data centre's cache in front:
+// blockcache.js). Both need `x-weights-token:
+// <WEIGHTS_TOKEN>` (Worker secret); only keys in the catalog are served.
 
 import catalog from "../runpod/catalog.json" with { type: "json" };
 import { admin, originFor } from "./admin.js";
-import { r2Presigner } from "./presign.js";
+import { serveCached } from "./blockcache.js";
 
-const CATALOG_KEYS = new Set(
-  Object.values(catalog.encoders).flatMap((e) => e.files.map((f) => f.key)),
+const CATALOG_FILES = new Map(
+  Object.values(catalog.encoders).flatMap((e) => e.files.map((f) => [f.key, f])),
 );
 
 // Ids before the naming convention, by their old path alias.
@@ -171,7 +167,7 @@ function authorized(request, env) {
 
 // GET /_weights/plan/<worker | id>: weights-rs plan lines for its files.
 // GET|HEAD /_weights/obj/<key>: one catalog object, Range honoured.
-export async function weights(request, env, url) {
+export async function weights(request, env, url, ctx) {
   if (!env.WEIGHTS_TOKEN || !same(request.headers.get("x-weights-token") || "", env.WEIGHTS_TOKEN)) {
     return json({ error: "unauthorized" }, 401);
   }
@@ -184,44 +180,18 @@ export async function weights(request, env, url) {
       ? worker.ids.map((id) => [catalog.encoders[id], `${dirName(id)}/`])
       : [[catalog.encoders[name], ""]];
     if (!parts[0][0]) return json({ error: "no weights for that worker or encoder" }, 404);
-    const presign = r2Presigner(env);
-    const now = new Date();
-    const files = parts.flatMap(([entry, prefix]) => entry.files.map((f) => [f, prefix]));
-    const lines = await Promise.all(
-      files.map(async ([f, prefix]) => {
-        const src = presign ? await presign(f.key, now) : `${url.origin}/_weights/obj/${f.key}`;
+    const lines = parts.flatMap(([entry, prefix]) =>
+      entry.files.map((f) => {
+        const src = `${url.origin}/_weights/obj/${f.key}`;
         return [src, f.size, prefix + f.dest, f.sha256 ? `sha256=${f.sha256}` : ""].join(" ").trim();
       }),
     );
-    return new Response(lines.join("\n") + "\n", {
-      headers: {
-        "content-type": "text/plain",
-        "cache-control": "no-store",
-        "x-weights-source": presign ? "r2-presigned" : "gateway",
-      },
-    });
+    return new Response(lines.join("\n") + "\n", { headers: { "content-type": "text/plain" } });
   }
   if (rest.startsWith("obj/")) {
-    const key = rest.slice("obj/".length);
-    if (!CATALOG_KEYS.has(key)) return json({ error: "not in the catalog" }, 404);
-    if (request.method === "HEAD") {
-      const head = await env.WEIGHTS.head(key);
-      if (!head) return json({ error: "missing" }, 404);
-      return new Response(null, { headers: { "content-length": String(head.size), "accept-ranges": "bytes" } });
-    }
-    const ranged = request.headers.has("range");
-    const obj = await env.WEIGHTS.get(key, ranged ? { range: request.headers } : {});
-    if (!obj) return json({ error: "missing" }, 404);
-    const headers = { "accept-ranges": "bytes", "content-type": "application/octet-stream" };
-    if (ranged && obj.range) {
-      const offset = obj.range.offset ?? 0;
-      const length = obj.range.length ?? obj.size - offset;
-      headers["content-range"] = `bytes ${offset}-${offset + length - 1}/${obj.size}`;
-      headers["content-length"] = String(length);
-      return new Response(obj.body, { status: 206, headers });
-    }
-    headers["content-length"] = String(obj.size);
-    return new Response(obj.body, { headers });
+    const file = CATALOG_FILES.get(rest.slice("obj/".length));
+    if (!file) return json({ error: "not in the catalog" }, 404);
+    return serveCached(request, env, ctx, url.origin, file);
   }
   return json({ error: "not found" }, 404);
 }
@@ -258,7 +228,7 @@ async function proxy(request, env, id, action, origin) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname === "/" || url.pathname === "/health") {
       return json({ status: "ok", service: "text-encoding", encoders: listing() });
@@ -267,7 +237,7 @@ export default {
       return admin(request, env, url, { catalog, registry: REGISTRY, gateway: url.origin });
     }
     if (url.pathname.startsWith("/_weights/")) {
-      return weights(request, env, url);
+      return weights(request, env, url, ctx);
     }
     if (url.pathname === "/v1/encoders") {
       return json({ encoders: listing() });

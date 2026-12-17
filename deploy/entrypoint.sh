@@ -44,14 +44,8 @@ if [ -n "${WEIGHTS_PLAN_URL:-}" ]; then
     curl -fsS --retry 5 --retry-all-errors -H "x-weights-token: $WEIGHTS_TOKEN" \
         -o "$plan" "$WEIGHTS_PLAN_URL"
     start=$(date +%s)
-    # A presigned plan (R2 URLs) is its own authorization: the token goes
-    # only to the gateway's /_weights/obj/ URLs.
-    if grep -q '/_weights/obj/' "$plan"; then
-        weights -j "${WEIGHTS_JOBS:-32}" -H "x-weights-token: $WEIGHTS_TOKEN" \
-            plan "$plan" --root "$download_dir"
-    else
-        weights -j "${WEIGHTS_JOBS:-32}" plan "$plan" --root "$download_dir"
-    fi
+    weights -j "${WEIGHTS_JOBS:-32}" -H "x-weights-token: $WEIGHTS_TOKEN" \
+        plan "$plan" --root "$download_dir"
     rm -f "$plan"
     echo "entrypoint: weights ready in $download_dir after $(( $(date +%s) - start )) s"
 fi
