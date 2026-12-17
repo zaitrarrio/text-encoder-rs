@@ -135,7 +135,7 @@ paths from the id (`route(encoder_id, action)`).
 ## How it is deployed (2026-12-16)
 
 - **Gateway.** The Worker `text-encoding-gateway` (`deploy/cloudflare/`, a custom domain on the `gia.sh` zone) routes `/v1/{id}/…` to the endpoint the applied placement names for the id (KV `PLACEMENT`; before the first apply, the `ORIGIN_*` vars).
-  - Secrets: `AUTH_TOKEN` (callers), `RUNPOD_API_KEY` (swapped in for `*.api.runpod.ai` origins), `WEIGHTS_TOKEN` (workers) and `ADMIN_TOKEN` (`/admin`).
+  - Secrets: `AUTH_TOKEN` (callers), `AUTH_TOKENS_EXTRA` (optional: more caller tokens, space- or comma-separated, each revocable alone, e.g. a benchmark pod's), `RUNPOD_API_KEY` (swapped in for `*.api.runpod.ai` origins), `WEIGHTS_TOKEN` (workers) and `ADMIN_TOKEN` (`/admin`).
   - Check-ins and per-id health are answered by the gateway itself and never wake a GPU.
 - **Placement** (`docs/PLACEMENT.md`): three endpoint types, `te-small` (cards up to an RTX 4090), `te-standard` (an RTX 4090 up to 80 GB) and `te-large` (an RTX PRO 6000 or greater), each a scale-to-zero RunPod load-balancing endpoint at 0 to 1 worker, idle 120 s. An endpoint serves several encoders and loads each on its first request, evicting the least recently used within its card. https://text-encoding.media.gia.sh/admin monitors and controls it.
 

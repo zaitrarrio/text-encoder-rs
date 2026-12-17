@@ -14,7 +14,8 @@
 // ORIGIN_QWEN2_5_VL_7B_KANDINSKY5_V1). The origin gets the canonical path
 // unchanged.
 //
-// Auth: callers send `Authorization: Bearer <AUTH_TOKEN>` (Worker secret).
+// Auth: callers send `Authorization: Bearer <AUTH_TOKEN>` (Worker secret), or a
+// token of `AUTH_TOKENS_EXTRA` (one per caller of its own, revocable alone).
 // For a RunPod load-balancing origin (*.api.runpod.ai) the gateway swaps
 // in RUNPOD_API_KEY (Worker secret), so the RunPod key never leaves the
 // Worker; other origins get the caller's header unchanged and enforce
@@ -167,9 +168,16 @@ function same(got, want) {
   return diff === 0;
 }
 
+// AUTH_TOKEN, or one of AUTH_TOKENS_EXTRA (a secret, tokens separated by
+// spaces or commas): a caller of its own (a benchmark pod) gets a token that
+// can be revoked without rotating everyone's. Extra tokens under 24
+// characters are ignored.
 function authorized(request, env) {
-  if (!env.AUTH_TOKEN) return false;
-  return same(request.headers.get("authorization") || "", `Bearer ${env.AUTH_TOKEN}`);
+  const got = request.headers.get("authorization") || "";
+  const extra = String(env.AUTH_TOKENS_EXTRA || "").split(/[\s,]+/).filter((t) => t.length >= 24);
+  let ok = false;
+  for (const t of [env.AUTH_TOKEN, ...extra]) if (t && same(got, `Bearer ${t}`)) ok = true;
+  return ok;
 }
 
 const cacheOn = (env) => !!(env.WEIGHTS_CACHE_URL && env.WEIGHTS_CACHE_SIGN_KEY);

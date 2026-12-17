@@ -24,7 +24,8 @@ id = "a2583ccc54174d568004569e1993b1c3"
 [vars]
 # One origin per encoder id, named by rule (encoder_core::naming::origin_var):
 # ORIGIN_ + the id upper-cased with / . - @ as _. An unset origin answers 501.
-# Secrets (wrangler secret put): AUTH_TOKEN (callers), RUNPOD_API_KEY (for
+# Secrets (wrangler secret put): AUTH_TOKEN (callers), AUTH_TOKENS_EXTRA (optional:
+# more caller tokens, space- or comma-separated, each revocable alone), RUNPOD_API_KEY (for
 # *.api.runpod.ai origins), WEIGHTS_TOKEN (workers fetching /_weights/*),
 # WEIGHTS_CACHE_SIGN_KEY (= weights-cache's SIGN_KEY: plans then go through
 # weights-rs's cache Worker), optional R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY
