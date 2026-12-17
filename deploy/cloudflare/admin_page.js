@@ -148,8 +148,9 @@ function render() {
         var st = r ? ' <span class="tag ' + (r.state === "resident" ? "ok" : "") + '">' + r.state + "</span>" : "";
         return "<li><code>" + esc(id) + "</code> " + ep.gpu_gb[id] + " GB" + (ep.preload.indexOf(id) >= 0 ? ' <span class="mute">preload</span>' : "") + st + "</li>";
       }).join("") + "</ul>" +
-      '<div class="row" style="margin-top:10px">' + (live ? "<span>RunPod <code>" + esc(live.id) + "</code> · " + workers(live.health) + "</span>" : '<span class="mute">not on RunPod yet</span>') +
-      (app && app.runpod_id ? '<span style="margin-left:auto"></span><button data-probe="' + name + '">Probe</button><button data-warm="' + name + '">Start a worker</button>' : "") +
+      '<div class="row" style="margin-top:10px">' + (live ? "<span>RunPod <code>" + esc(live.id) + "</code> · " + workers(live.health) + (live.workers && live.workers.max === 0 ? ' · <b class="warn">stopped</b>' : "") + "</span>" : '<span class="mute">not on RunPod yet</span>') +
+      (app && app.runpod_id ? '<span style="margin-left:auto"></span><button data-probe="' + name + '">Probe</button><button data-warm="' + name + '">Start a worker</button>' +
+        (live && live.workers && live.workers.max === 0 ? '<button data-resume="' + name + '">Resume</button>' : '<button data-stop="' + name + '">Stop workers</button>') : "") +
       "</div></div>";
   });
   $("endpoints").innerHTML = html || '<div class="card mute">nothing placed</div>';
@@ -221,6 +222,13 @@ document.addEventListener("click", async function (ev) {
       if (p.ok) { (p.residency.encoders || []).forEach(function (e) { residency[e.encoder_id] = e; }); S = await api("GET", "state"); preview = S.preview; render(); msg(d.probe + ": " + gb(p.residency.resident_bytes) + " GB resident of " + gb(p.residency.device_total_bytes) + " GB", "ok"); }
       else msg(d.probe + ": " + p.reason, "warn");
     } catch (e) { msg(e.message, "bad"); }
+    ev.target.disabled = false;
+  }
+  if (d.stop || d.resume) {
+    var name = d.stop || d.resume, verb = d.stop ? "stop" : "resume";
+    if (d.stop && !confirm("Stop every worker of " + name + "? Its encoders answer 503 until you resume it.")) return;
+    ev.target.disabled = true;
+    try { await api("POST", verb + "/" + name, {}); msg(name + ": " + (d.stop ? "stopped (max workers 0)" : "resumed"), "ok"); await load(); } catch (e) { msg(e.message, "bad"); }
     ev.target.disabled = false;
   }
   if (d.warm) {

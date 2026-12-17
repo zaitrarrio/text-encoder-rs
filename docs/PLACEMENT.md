@@ -61,6 +61,8 @@ Every edit recomputes the preview. Actions:
   - te-* endpoints no longer placed are deleted only when "delete te-* endpoints no longer placed" is ticked. Nothing else on the account is touched.
 - **Probe** reads a running worker's `/v1/residency`. It never wakes a scaled-to-zero worker. Plausible measurements (≥ 60 % of the header estimate) are kept in KV and replace the estimate.
 - **Start a worker** sends `/ping`.
+- **Stop workers** sets the endpoint's max workers to 0, ending its workers. Its encoders answer 503 until **Resume** sets it back.
+  - Use it when RunPod keeps a worker past its idle timeout: on 2026-12-16 te-large's worker stayed `running` with no job about 15 minutes after its last request.
 
 ## Worker settings (encoder-server, set by apply)
 

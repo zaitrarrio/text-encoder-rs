@@ -21,6 +21,9 @@
 //   POST /admin/api/probe/<name>   a running worker's /v1/residency; its
 //                                  measured bytes are kept (never wakes one)
 //   POST /admin/api/warm/<name>    /ping through the endpoint (starts one)
+//   POST /admin/api/stop/<name>    max workers 0 (ends its workers; the
+//                                  gateway answers 503 for its encoders)
+//   POST /admin/api/resume/<name>  max workers back to the placement's
 //
 // Only RunPod endpoints named te-* are ever changed or deleted, and a
 // delete happens only on an apply with `retire: true`. Worker env carries
@@ -241,6 +244,16 @@ export async function admin(request, env, url, { catalog, registry, gateway }) {
       }
       await env.PLACEMENT.put("measured", JSON.stringify(next));
       return json({ ok: true, residency, health: h });
+    }
+    const scale = route.match(/^(stop|resume)\/([\w-]+)$/);
+    if (scale && request.method === "POST") {
+      const ep = current?.endpoints?.[scale[2]];
+      if (!ep?.runpod_id) return json({ error: "not an applied endpoint" }, 404);
+      const max = scale[1] === "stop" ? 0 : ep.max_workers;
+      await rp(env, "PATCH", `/serverless/${ep.runpod_id}`, {
+        workers: { min: 0, max, idleTimeout: ep.idle_s, initTimeout: 1800 },
+      });
+      return json({ ok: true, max_workers: max });
     }
     const warm = route.match(/^warm\/([\w-]+)$/);
     if (warm && request.method === "POST") {

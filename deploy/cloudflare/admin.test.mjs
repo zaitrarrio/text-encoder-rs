@@ -180,3 +180,16 @@ test("probe never wakes a scaled-to-zero worker", async () => {
   assert.match(res.reason, /never wakes/);
   assert.ok(!rp.calls.some((c) => c.startsWith("ORIGIN")));
 });
+
+test("stop and resume set an endpoint's max workers", async () => {
+  forget();
+  const rp = runpod();
+  const env = environment();
+  await call(env, "POST", "/admin/api/apply", {});
+  const id = rp.endpoints.find((e) => e.name === "te-large").id;
+  assert.equal((await (await call(env, "POST", "/admin/api/stop/te-large", {})).json()).max_workers, 0);
+  assert.equal(rp.endpoints.find((e) => e.id === id).workers.max, 0);
+  assert.equal((await (await call(env, "POST", "/admin/api/resume/te-large", {})).json()).max_workers, 1);
+  assert.equal(rp.endpoints.find((e) => e.id === id).workers.max, 1);
+  assert.equal((await call(env, "POST", "/admin/api/stop/te-nope", {})).status, 404);
+});
