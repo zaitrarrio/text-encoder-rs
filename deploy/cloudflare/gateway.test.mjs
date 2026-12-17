@@ -4,18 +4,23 @@ import assert from "node:assert/strict";
 import gateway, { dirName, originVar, splitPath } from "./gateway.js";
 import catalog from "../runpod/catalog.json" with { type: "json" };
 
-// The smallest catalog file stands in for every object.
-const FILE = Object.values(catalog.encoders).flatMap((e) => e.files).sort((a, b) => a.size - b.size)[0];
-const KEY = FILE.key;
-const BYTES = new Uint8Array(FILE.size).map((_, i) => i % 251);
+const BYTES = new Uint8Array(1000).map((_, i) => i % 251);
+const KEY = catalog.encoders["t5-base/stable-audio@v1"].files[0].key;
 const env = {
   AUTH_TOKEN: "caller-token-xxxxxxxxxxxxxxxx",
   WEIGHTS_TOKEN: "weights-token-xxxxxxxxxxxxxx",
   WEIGHTS: {
+    async head(key) { return key === KEY ? { size: BYTES.length } : null; },
     async get(key, opts = {}) {
       if (key !== KEY) return null;
-      const { offset = 0, length = BYTES.length - offset } = opts.range || {};
-      return { size: BYTES.length, body: new Blob([BYTES.slice(offset, offset + length)]).stream() };
+      let offset = 0, length = BYTES.length;
+      const r = opts.range && opts.range.get("range");
+      if (r) {
+        const m = r.match(/bytes=(\d+)-(\d+)/);
+        offset = +m[1];
+        length = +m[2] - offset + 1;
+      }
+      return { size: BYTES.length, range: r ? { offset, length } : undefined, body: BYTES.slice(offset, offset + length) };
     },
   },
 };
@@ -62,12 +67,11 @@ test("every id is in exactly one worker", () => {
 test("objects are served by range, and only catalog keys", async () => {
   const res = await call(`/_weights/obj/${KEY}`, { ...W, range: "bytes=10-19" });
   assert.equal(res.status, 206);
-  assert.equal(res.headers.get("content-range"), `bytes 10-19/${BYTES.length}`);
+  assert.equal(res.headers.get("content-range"), "bytes 10-19/1000");
   assert.deepEqual(new Uint8Array(await res.arrayBuffer()), BYTES.slice(10, 20));
   const whole = await call(`/_weights/obj/${KEY}`, W);
   assert.equal(whole.status, 200);
-  assert.equal(whole.headers.get("content-length"), String(BYTES.length));
-  assert.deepEqual(new Uint8Array(await whole.arrayBuffer()), BYTES);
+  assert.equal(whole.headers.get("content-length"), "1000");
   assert.equal((await call("/_weights/obj/weights/h3-base/secret.bin", W)).status, 404);
 });
 

@@ -81,11 +81,11 @@ ARG CURL_VERSION=8.24.0
 # The two ADD checksums are literals (archive: GitHub's asset digest; weights:
 # the release's .sha256); CURL_SHA256 is the release notes' binary checksum.
 ARG CURL_SHA256=1163713151c5c50a9c0bca1dfc3d9a1789d84fd99177ef81c94fbc6a1b1a885c
-ARG WEIGHTS_VERSION=v0.4.0
+ARG WEIGHTS_VERSION=v0.5.0
 ADD --checksum=sha256:baedef270fcafd7aa5cbf45a53848ac50d8ad26478a205bc1eb5c0c79155b7a6 \
     https://github.com/stunnel/static-curl/releases/download/${CURL_VERSION}/curl-linux-x86_64-musl-${CURL_VERSION}.tar.xz \
     /tmp/curl.tar.xz
-ADD --checksum=sha256:e8fb430539017a4503757de58ce04732d0ab9f64bd8f002a9cf31e44c1101cc4 \
+ADD --checksum=sha256:3c5c0dc2dc991c14e6a891234e2cab744db0f302afc88f7f1c581b1a1a2c0238 \
     https://github.com/zaitrarrio/weights-rs/releases/download/${WEIGHTS_VERSION}/weights-x86_64-linux \
     /out/weights
 RUN mkdir /tmp/curl && tar -xJf /tmp/curl.tar.xz -C /tmp/curl \

@@ -73,7 +73,7 @@ Every edit recomputes the preview. Actions:
 | `ENCODER_GPU_GB` | `id=GB,…`, the placement's need per id (until measured) |
 | `GPU_BUDGET_GB` | default 92 % of the device − 1.5 GB |
 | `ENCODER_PIN` | never evicted |
-| `WEIGHTS_PLAN_BASE`, `WEIGHTS_TOKEN` | per-id weights through the gateway |
+| `WEIGHTS_PLAN_BASE`, `WEIGHTS_TOKEN` | per-id weights plan from the gateway: weights-rs's cache Worker with a fallback (R2 presigned or the gateway), or the gateway alone |
 
 `GET /v1/residency` on a worker reports:
 
