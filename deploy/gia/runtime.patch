@@ -1,0 +1,189 @@
+--- a/crates/encoder-server/src/main.rs
++++ b/crates/encoder-server/src/main.rs
+@@ -220,6 +220,9 @@
+         preload.len()
+     );
+     for (id, why) in res.preload(&preload) {
++        if id == "umt5-xxl/wan@v1" {
++            return Err(Error::Msg(format!("required {id} preload failed: {why}")));
++        }
+         println!("residency: {id} not preloaded: {why}");
+     }
+     let _ = RESIDENCY.set(res.clone());
+@@ -232,6 +235,37 @@
+         .collect())
+ }
+ 
++// Both te-t5 deployment styles fetch the exact same per-ID catalog entries.
++// Keep legacy grouped plans compatible without a shell entrypoint. Each
++// per-ID plan has flat names, so fetch_weights already uses the right root.
++#[cfg(any(feature = "encoder", test))]
++fn plan_base(base: &str, old: &str) -> Result<String> {
++    let selected = if !base.is_empty() {
++        base
++    } else if old.is_empty() {
++        return Ok(String::new()); // Mounted weights only.
++    } else {
++        old.strip_suffix("te-t5")
++            .ok_or("expected WEIGHTS_PLAN_URL for te-t5")?
++    };
++    if selected.starts_with("https://") && selected.ends_with("/_weights/plan/") {
++        Ok(selected.into())
++    } else {
++        Err("expected HTTPS gateway ending in /_weights/plan/".into())
++    }
++}
++
++#[cfg(test)]
++#[test]
++fn plan_compatibility() {
++    let base = "https://text-encoding.media.gia.sh/_weights/plan/";
++    assert_eq!(plan_base(base, "").unwrap(), base);
++    assert_eq!(plan_base("", &format!("{base}te-t5")).unwrap(), base);
++    assert_eq!(plan_base("", "").unwrap(), "");
++    assert!(plan_base("", &format!("{base}other")).is_err());
++    assert!(plan_base("http://localhost/_weights/plan/", "").is_err());
++}
++
+ /// Make an id's weights local: with `WEIGHTS_PLAN_BASE` set, its plan is
+ /// fetched (once per process) and handed to weights-rs; returns the bytes
+ /// of its safetensors files in `dir`.
+@@ -239,7 +273,10 @@
+ fn fetch_weights(id: &str, dir: &std::path::Path) -> Result<Option<u64>> {
+     use std::process::Command;
+     static FETCHED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+-    let base = env_or("WEIGHTS_PLAN_BASE", "");
++    let base = plan_base(
++        &env_or("WEIGHTS_PLAN_BASE", ""),
++        &env_or("WEIGHTS_PLAN_URL", ""),
++    )?;
+     let done = FETCHED
+         .lock()
+         .map(|f| f.iter().any(|d| d == id))
+@@ -534,6 +571,9 @@
+         .get("content-length")
+         .and_then(|v| v.parse().ok())
+         .unwrap_or(0);
++    if content_length > 64 * 1024 {
++        return send_json(&mut writer, 400, r#"{"error":"request too large"}"#);
++    }
+     let mut body = vec![0u8; content_length];
+     reader.read_exact(&mut body)?;
+ 
+--- a/crates/encoder-cuda/src/cuda.rs
++++ b/crates/encoder-cuda/src/cuda.rs
+@@ -1,7 +1,6 @@
+ //! CUDA backend on cudarc 0.17 — same version and approach as the
+ //! fastvideo models: dynamic-loading, cuBLAS bf16 GEMMs (f32 compute),
+-//! kernels for norm/softmax/RoPE/gating/gather (AOT cubins per SM when
+-//! shipped in the image, NVRTC fallback otherwise), weights
++//! kernels for norm/softmax/RoPE/gating/gather (AOT cubins only), weights
+ //! resident on device in bf16, one stream, event tracking disabled.
+ //!
+ //! NOT runtime-verified yet: no GPU on the dev VM. The CPU backend in
+@@ -13,7 +12,7 @@
+ use cudarc::driver::{
+     CudaContext, CudaFunction, CudaSlice, CudaStream, LaunchConfig, PushKernelArg,
+ };
+-use cudarc::nvrtc::{compile_ptx_with_opts, CompileOptions, Ptx};
++use cudarc::nvrtc::Ptx;
+ use encoder_core::{Error, Result};
+ use half::bf16;
+ use std::collections::HashMap;
+@@ -22,8 +21,6 @@
+ fn cerr<E: std::fmt::Display>(ctx: &str) -> impl Fn(E) -> Error + '_ {
+     move |e| Error::Msg(format!("cuda {ctx}: {e}"))
+ }
+-
+-const KERNEL_SRC: &str = include_str!("../kernels/kernels.cu");
+ 
+ pub struct CudaBackend {
+     ctx: Arc<CudaContext>,
+@@ -36,32 +33,6 @@
+ // uploads happen at load. Same stance as fastvideo's DeviceContext.
+ unsafe impl Send for CudaBackend {}
+ unsafe impl Sync for CudaBackend {}
+-
+-/// Where NVRTC finds `cuda_bf16.h` when no cubin fits: the directories
+-/// in `NVRTC_INCLUDE_DIRS` (`:`-separated), then `$CUDA_HOME/include` and
+-/// `/usr/local/cuda/include` when they hold the header. A runtime-only
+-/// image (no toolkit headers) points the first at e.g. pip's
+-/// `nvidia/cuda_runtime/include`.
+-fn nvrtc_include_paths() -> Vec<String> {
+-    let mut dirs: Vec<String> = std::env::var("NVRTC_INCLUDE_DIRS")
+-        .map(|v| {
+-            v.split(':')
+-                .filter(|d| !d.is_empty())
+-                .map(String::from)
+-                .collect()
+-        })
+-        .unwrap_or_default();
+-    let home = std::env::var("CUDA_HOME").map(|h| format!("{h}/include"));
+-    for d in home
+-        .into_iter()
+-        .chain(["/usr/local/cuda/include".to_string()])
+-    {
+-        if std::path::Path::new(&d).join("cuda_bf16.h").is_file() && !dirs.contains(&d) {
+-            dirs.push(d);
+-        }
+-    }
+-    dirs
+-}
+ 
+ impl CudaBackend {
+     pub fn new(device_index: usize) -> Result<Self> {
+@@ -71,50 +42,14 @@
+         let (sm_major, sm_minor) = ctx.compute_capability().unwrap_or((8, 0));
+         let stream = ctx.default_stream();
+         let blas = CudaBlas::new(stream.clone()).map_err(cerr("cublas"))?;
+-        // CompileOptions.arch is &'static str; map known SMs, else let
+-        // NVRTC default to the device arch.
+-        let arch = match (sm_major, sm_minor) {
+-            (8, 0) => Some("compute_80"),
+-            (8, 6) => Some("compute_86"),
+-            (8, 9) => Some("compute_89"),
+-            (9, 0) => Some("compute_90"),
+-            (10, 0) => Some("compute_100"),
+-            (12, 0) => Some("compute_120"),
+-            _ => None,
+-        };
+-        let opts = CompileOptions {
+-            arch,
+-            use_fast_math: Some(false),
+-            ftz: Some(false),
+-            prec_div: Some(true),
+-            prec_sqrt: Some(true),
+-            fmad: Some(true),
+-            include_paths: nvrtc_include_paths(),
+-            ..Default::default()
+-        };
+-        // AOT first: the image ships cubins for known SMs (built by
+-        // scripts/build-cubins.sh with the same flags as the NVRTC opts
+-        // above); load_module on a file path is cuModuleLoad, which
+-        // accepts a cubin directly. Unknown SM or missing cubin falls
+-        // back to NVRTC compiling kernels.cu for the actual device.
+         let cubin_dir = std::env::var("KERNEL_CUBIN_DIR")
+             .unwrap_or_else(|_| "/usr/local/share/text-encoder/kernels".to_string());
+         let cubin =
+             std::path::Path::new(&cubin_dir).join(format!("sm{}{}.cubin", sm_major, sm_minor));
+-        let module = if cubin.is_file() {
+-            eprintln!("cuda kernels: AOT cubin {}", cubin.display());
+-            ctx.load_module(Ptx::from_file(&cubin))
+-                .map_err(cerr("load cubin"))?
+-        } else {
+-            eprintln!(
+-                "cuda kernels: NVRTC compile for sm_{}{} (no cubin at {})",
+-                sm_major,
+-                sm_minor,
+-                cubin.display()
+-            );
+-            let ptx = compile_ptx_with_opts(KERNEL_SRC, opts).map_err(cerr("nvrtc"))?;
+-            ctx.load_module(ptx).map_err(cerr("load module"))?
+-        };
++        if !cubin.is_file() {
++            return Err(Error::Msg(format!("unsupported GPU, no cubin at {}", cubin.display())));
++        }
++        let module = ctx.load_module(Ptx::from_file(&cubin)).map_err(cerr("load cubin"))?;
+         let mut fns = HashMap::new();
+         for name in [
+             "embed_gather",
