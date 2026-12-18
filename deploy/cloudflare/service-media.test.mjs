@@ -1,0 +1,24 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {media,serviceMedia} from './media.mjs';
+test('private service identity cannot be spoofed through the public router',async t=>{
+ const allow={limit:async()=>({success:true})},secret=crypto.randomUUID();
+ const e={GIA_SESSION_SECRET:secret,GIA_MODEL_SECRET:secret,RUNPOD_API_KEY:secret,GIA_FASTWAN_ID:'fastwan1',GIA_LONGLIVE_ID:'longlive1',GIA_VIDEO_LIMIT:allow,GIA_TOTAL_LIMIT:allow,GIA_POLL_LIMIT:allow};
+ const host='https://encoders.gialabs.sh',p='mcp:'+'a'.repeat(64),q='mcp:'+'b'.repeat(64);
+ const emb=new Uint8Array(14+8192);emb.set([69,77,66,49,1,1]);const v=new DataView(emb.buffer);v.setUint32(6,1);v.setUint32(10,4096);
+ let calls=0;
+ t.mock.method(globalThis,'fetch',async(url)=>{calls++;if(url.endsWith('/ping'))return new Response(null);if(url.endsWith('/embeddings'))return new Response(emb);if(url.endsWith('/run'))return Response.json({status:'IN_QUEUE',id:'job-123'});if(url.endsWith('/status/job-123'))return Response.json({status:'IN_PROGRESS'});throw Error('unexpected')});
+ const req=(path,body)=>new Request(host+path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json','X-Gia-Media-Tenant':'a'.repeat(64)},...(body?{body:JSON.stringify(body)}:{})});
+ assert.equal((await media(req('/longlive',{prompt:'x'}),e)).status,401);
+ assert.equal((await serviceMedia(req('/auth/me'),e,p)).status,404);
+ assert.equal((await serviceMedia(req('/internal/weights/x'),e,p)).status,404);
+ assert.equal(calls,0);
+ const r=await serviceMedia(req('/longlive',{prompt:'x',frames:1}),e,p);
+ assert.equal(r.status,202);
+ const {poll}=await r.json(),before=calls;
+ assert.equal((await serviceMedia(req(poll),e,q)).status,404);
+ assert.equal((await serviceMedia(req(poll),e,'studio')).status,404);
+ assert.equal((await media(req(poll),e)).status,401);
+ assert.equal(calls,before);
+ assert.equal((await serviceMedia(req(poll),e,p)).status,202);
+});

@@ -162,7 +162,15 @@ async function longJob(e,endpoint,tenant,job,input){
  const video=new Uint8Array(decoded.length);for(let i=0;i<video.length;i++)video[i]=decoded.charCodeAt(i);
  return movie(video);
 }
-export async function media(req,e){
+export async function media(req,e){return mediaImpl(req,e)}
+// Private named entrypoints only; never read this identity from the public router.
+export async function serviceMedia(req,e,principal){
+ const {origin,pathname,search}=new URL(req.url);
+ const valid=(origin===hosts[1]&&/^\/(fastwan(?:\/embeddings)?|ltx|h3)(?:\/prepare)?$/.test(pathname))||(origin===hosts[0]&&/^\/longlive(?:\/prepare|\/jobs\/[\w-]{4,150}\/[a-f0-9]{64})?$/.test(pathname));
+ if(search||!valid||!(/^studio$|^mcp:[a-f0-9]{64}$/.test(principal))||!(req.method==='POST'&&!pathname.includes('/jobs/')||req.method==='GET'&&pathname.includes('/jobs/')))return error(404,'not_found');
+ return mediaImpl(req,e,principal);
+}
+async function mediaImpl(req,e,principal=null){
  const {origin,pathname:path}=new URL(req.url);
  const video=origin===hosts[1];
  if(!hosts.includes(origin))return error(404,'unknown_origin');
@@ -186,9 +194,9 @@ export async function media(req,e){
  }
  const poll=!video&&req.method==='GET'&&/^\/longlive\/jobs\/([\w-]{4,150})\/([a-f0-9]{64})$/.exec(path);
  if(!poll&&!(req.method==='POST'&&Object.hasOwn(endpoints,kind)))return error(404,'not_found');
- const user=await getUser(req,e);
+ const user=principal?{sub:principal}:await getUser(req,e);
  if(!user)return error(401,'login_required');
- const tenant=await mac(e.GIA_SESSION_SECRET,JSON.stringify(['gia:tenant',user.sub]));
+ const tenant=await mac(e.GIA_SESSION_SECRET,JSON.stringify([principal?'gia:service-tenant':'gia:tenant',user.sub]));
  if(poll){
    if(!endpoints.longlive||!equal(await mac(e.GIA_SESSION_SECRET,JSON.stringify([tenant,e.GIA_LONGLIVE_ID,poll[1]])),poll[2]))return error(404,'unknown_job');
    if(!(await e.GIA_POLL_LIMIT.limit({key:tenant})).success)return error(429,'rate_limited');
@@ -227,3 +235,4 @@ export async function media(req,e){
  return new Response(job.format==='emb1'?bytes:tensor(bytes,job.prompt,tokens),{headers:{...noStore,'Content-Type':'application/octet-stream',
   'Content-Disposition':'attachment; filename="wan-embedding.'+job.format+'"','X-Tokens':String(tokens),'X-Dim':'4096','X-Dtype':'BF16'}});
 }
+
