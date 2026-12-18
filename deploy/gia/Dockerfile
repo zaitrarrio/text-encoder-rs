@@ -48,6 +48,7 @@ ENV PATH=/app:/usr/local/bin \
     LD_LIBRARY_PATH=/gpu:/usr/local/nvidia/lib64:/usr/local/nvidia/lib:/usr/lib/x86_64-linux-gnu:/lib/x86_64-linux-gnu \
     PORT=8790 PORT_HEALTH=8790 BACKEND=cuda DEVICE=cuda DTYPE=bf16 \
     ENCODER_IDS=umt5-xxl/wan@v1 EMBEDDING_DTYPE=bf16 \
+    ENCODER_GPU_GB=umt5-xxl/wan@v1=11.37,t5-v1.1-xxl/default@v1=9.53 \
     MODEL_DIR=/models KERNEL_CUBIN_DIR=/app/kernels HOME=/tmp CACHE=memory \
     MAX_BATCH=4 NVIDIA_VISIBLE_DEVICES=all NVIDIA_DRIVER_CAPABILITIES=compute,utility
 USER 10001:10001
