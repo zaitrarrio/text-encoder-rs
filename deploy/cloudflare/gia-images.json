@@ -13,11 +13,11 @@
     "route": "https://video.gialabs.sh/ltx",
     "name": "ltx",
     "repo": "ltx-rs",
-    "commit": "25127153a20e1d8956765d317f7312bd48a79fd7",
-    "source": "https://github.com/zaitrarrio/ltx-rs/tree/25127153a20e1d8956765d317f7312bd48a79fd7/deploy/gia",
-    "build": "https://github.com/zaitrarrio/ltx-rs/actions/runs/50336653886",
-    "image": "ghcr.io/zaitrarrio/ltx-rs@sha256:6bb529b53c383f69741b2256e1afa5d17a2cd598d611003e368358ebcd4594f6",
-    "reportedImageBytes": 653824029
+    "commit": "94b6ebcd53bea1d5b15898811660c1d6d8f366f9",
+    "source": "https://github.com/zaitrarrio/ltx-rs/tree/94b6ebcd53bea1d5b15898811660c1d6d8f366f9/deploy/gia",
+    "build": "https://github.com/zaitrarrio/ltx-rs/actions/runs/50432216671",
+    "image": "ghcr.io/zaitrarrio/ltx-rs@sha256:337fba5151d966f6f8bc8a77becce71a2fe58ffa370634e987103680e455aace",
+    "reportedImageBytes": 653887708
   },
   {
     "route": "https://video.gialabs.sh/fastwan",
@@ -34,10 +34,10 @@
     "route": "https://video.gialabs.sh/h3",
     "name": "h3",
     "repo": "h3-rs",
-    "commit": "3a7c38588523f86ed8dd77c292551a2f4972f491",
-    "source": "https://github.com/zaitrarrio/h3-rs/tree/3a7c38588523f86ed8dd77c292551a2f4972f491/deploy/gia",
-    "build": "https://github.com/zaitrarrio/h3-rs/actions/runs/50339229566",
-    "image": "ghcr.io/zaitrarrio/h3-rs@sha256:4da32fabdc72c24973abe050b4544b5daf5ab4255b30327706fd504ab7694b3e",
-    "reportedImageBytes": 653955361
+    "commit": "fa82e6abef7b5077429d164b043f4a265a64f0df",
+    "source": "https://github.com/zaitrarrio/h3-rs/tree/fa82e6abef7b5077429d164b043f4a265a64f0df/deploy/gia",
+    "build": "https://github.com/zaitrarrio/h3-rs/actions/runs/50432172391",
+    "image": "ghcr.io/zaitrarrio/h3-rs@sha256:cc70a7d4f2bd4c21356ef04d8293337627bc741a6b3f83bf52cb280e7d284ef7",
+    "reportedImageBytes": 654011342
   }
 ]
