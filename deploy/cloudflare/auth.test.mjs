@@ -132,3 +132,39 @@ test('Google binds the original allowed host route to PKCE and ignores callback 
     assert.equal(result.headers.get('location'),host+destination);
   }
 });
+test('render token: mint from cookie session, Bearer verify without Origin, tamper/expiry/no-fallback',async t=>{
+  mock(t,async()=>Response.json({ok:true,user:{id:sub},access_token:await sign({aud:'gia-account'})}));
+  // Unauthenticated mint is refused.
+  const anon=await handleAuth(req('/auth/token'),env);
+  assert.equal(anon.status,401);
+  assert.deepEqual(await anon.json(),{error:'login_required'});
+  const login=await handleAuth(req('/auth/password',body(fakePassword)),env);
+  const headers={cookie:cookie(login)};
+  const minted=await handleAuth(req('/auth/token',{headers}),env);
+  assert.equal(minted.status,200);
+  assert.match(minted.headers.get('cache-control'),/no-store/);
+  const {token,expires_at,token_type}=await minted.json();
+  assert.equal(token_type,'Bearer');
+  assert.match(token,/^gia_rt_[\w-]+\.[\w-]+$/);
+  const ttl=expires_at-Math.floor(Date.now()/1000);
+  assert.ok(ttl>29*24*3600 && ttl<=30*24*3600,'30-day expiry');
+  const bearer={authorization:'Bearer '+token};
+  // Bearer POST with no Origin (non-browser caller) authenticates.
+  assert.deepEqual(await getUser(req('/h3',{method:'POST',headers:bearer}),env),{sub,email:null,name:null});
+  assert.deepEqual(await getUser(req('/auth/me',{headers:bearer}),env),{sub,email:null,name:null});
+  // Tampered payload and tampered MAC are rejected.
+  const [payload,mac]=token.slice(7).split('.');
+  const forged='gia_rt_'+Buffer.from(JSON.stringify({sub:'usr_other',exp:expires_at,scope:'render'})).toString('base64url')+'.'+mac;
+  assert.equal(await getUser(req('/h3',{method:'POST',headers:{authorization:'Bearer '+forged}}),env),null);
+  const badMac='gia_rt_'+payload+'.'+(mac[0]==='A'?'B':'A')+mac.slice(1);
+  assert.equal(await getUser(req('/h3',{method:'POST',headers:{authorization:'Bearer '+badMac}}),env),null);
+  // Invalid Bearer never falls back to a valid cookie session.
+  assert.equal(await getUser(req('/h3',{method:'POST',headers:{...headers,Origin:app,authorization:'Bearer gia_rt_bogus.bogus'}}),env),null);
+  assert.equal(await getUser(req('/auth/me',{headers:{...headers,authorization:'Basic abc'}}),env),null);
+  // A Bearer token cannot mint a fresh token (cookie session required).
+  assert.equal((await handleAuth(req('/auth/token',{headers:bearer}),env)).status,401);
+  // Expired token is rejected (31 days later).
+  const realNow=Date.now;
+  t.mock.method(Date,'now',()=>realNow()+31*24*3600*1000);
+  assert.equal(await getUser(req('/h3',{method:'POST',headers:bearer}),env),null);
+});
