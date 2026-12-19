@@ -1,0 +1,43 @@
+[
+  {
+    "route": "https://encoders.gialabs.sh/longlive",
+    "name": "longlive",
+    "repo": "longlive-rs",
+    "commit": "c8231e5076f0b95bd6bbf2d77c8c866ba60c5bae",
+    "source": "https://github.com/zaitrarrio/longlive-rs/tree/c8231e5076f0b95bd6bbf2d77c8c866ba60c5bae/deploy/gia",
+    "build": "https://github.com/zaitrarrio/longlive-rs/actions/runs/50336649936",
+    "image": "ghcr.io/zaitrarrio/longlive-rs@sha256:50140c23795b28d10588a8de223b30b35565113af1cd783e06824857ca6e2579",
+    "reportedImageBytes": 11473417
+  },
+  {
+    "route": "https://video.gialabs.sh/ltx",
+    "name": "ltx",
+    "repo": "ltx-rs",
+    "commit": "94b6ebcd53bea1d5b15898811660c1d6d8f366f9",
+    "source": "https://github.com/zaitrarrio/ltx-rs/tree/94b6ebcd53bea1d5b15898811660c1d6d8f366f9/deploy/gia",
+    "build": "https://github.com/zaitrarrio/ltx-rs/actions/runs/50432216671",
+    "image": "ghcr.io/zaitrarrio/ltx-rs@sha256:337fba5151d966f6f8bc8a77becce71a2fe58ffa370634e987103680e455aace",
+    "reportedImageBytes": 653887708
+  },
+  {
+    "route": "https://video.gialabs.sh/fastwan",
+    "name": "fastwan",
+    "repo": "fastwan-rs",
+    "commit": "20c0a94b61a3d630e7a5e0af20e6e539d36ee888",
+    "source": "https://github.com/zaitrarrio/fastwan-rs/tree/20c0a94b61a3d630e7a5e0af20e6e539d36ee888/deploy/gia",
+    "build": "https://github.com/zaitrarrio/fastwan-rs/actions/runs/50344047200",
+    "image": "ghcr.io/zaitrarrio/fastwan-rs@sha256:1546dcd784375552a46fdcc36f236b64da9590a664a620fd4491c1fe3ec44524",
+    "reportedImageBytes": 10461618,
+    "embeddingsRoute": "https://video.gialabs.sh/fastwan/embeddings"
+  },
+  {
+    "route": "https://video.gialabs.sh/h3",
+    "name": "h3",
+    "repo": "h3-rs",
+    "commit": "fa82e6abef7b5077429d164b043f4a265a64f0df",
+    "source": "https://github.com/zaitrarrio/h3-rs/tree/fa82e6abef7b5077429d164b043f4a265a64f0df/deploy/gia",
+    "build": "https://github.com/zaitrarrio/h3-rs/actions/runs/50432172391",
+    "image": "ghcr.io/zaitrarrio/h3-rs@sha256:cc70a7d4f2bd4c21356ef04d8293337627bc741a6b3f83bf52cb280e7d284ef7",
+    "reportedImageBytes": 654011342
+  }
+]

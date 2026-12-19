@@ -1,5 +1,5 @@
 name = "text-encoding-gateway"
-main = "gateway.js"
+main = "router.mjs"
 compatibility_date = "2026-12-01"
 workers_dev = false
 account_id = "0cd06fd37ee4e07de370821cb3852a8a"
@@ -8,6 +8,8 @@ account_id = "0cd06fd37ee4e07de370821cb3852a8a"
 # the gateway at text-encoding.media.gia.sh; an id without an origin
 # answers 501.
 routes = [
+  { pattern = "encoders.gialabs.sh", custom_domain = true },
+  { pattern = "video.gialabs.sh", custom_domain = true },
   { pattern = "text-encoding.media.gia.sh", custom_domain = true },
 ]
 
@@ -38,7 +40,7 @@ WEIGHTS_CACHE_URL = "https://weights-cache.maximalize.workers.dev"
 R2_ACCOUNT_ID = "0cd06fd37ee4e07de370821cb3852a8a"
 # The image /admin's apply puts on the endpoints (publish-images.yml builds
 # it; cuda-<commit> tags are immutable). Secret ADMIN_TOKEN guards /admin/api.
-WORKER_IMAGE = "ghcr.io/zaitrarrio/text-encoder-rs:cuda-36e8a899ab7c687d07accb5cad854b81931ef006"
+WORKER_IMAGE = "ghcr.io/zaitrarrio/text-encoder-rs:cuda-3dc055806258dcd03bb4f3c3d22b21c253c49a45"
 # Before the first apply from /admin, ids route by these vars.
 # RunPod load-balancing endpoints (deploy/runpod/serverless.py, 2026-12-16).
 ORIGIN_T5_BASE_STABLE_AUDIO_V1 = "https://1hfkv09e7dm7ki.api.runpod.ai"  # te-small
@@ -63,3 +65,46 @@ ORIGIN_GEMMA_4_12B_LTX2_5_V1 = "https://18wpsldnix97y7.api.runpod.ai"  # te-gemm
 ORIGIN_GEMMA_3_12B_LTX2_V1 = "https://18wpsldnix97y7.api.runpod.ai"  # te-gemma
 ORIGIN_QWEN3_VL_32B_H3_V1 = "https://z4caa9bm2c1w1k.api.runpod.ai"  # te-xl
 ORIGIN_MISTRAL_SMALL_3_1_24B_FLUX2_DEV_V1 = "https://z4caa9bm2c1w1k.api.runpod.ai"  # te-xl
+
+# Gia Auth public client and RunPod identifiers. Separate secrets are
+# GIA_SESSION_SECRET and GIA_MODEL_SECRET. Preserve the existing secrets.
+GIA_CLIENT_ID = "gia_skAwhY3qluE3FQVuKxL1WBo1"
+GIA_FASTWAN_ID = "fc93bc4l68gpn4"
+GIA_H3_ID = "2o8a0wyvskiq8i"
+GIA_LONGLIVE_ID = "79btdhjukyblis"
+GIA_LTX_ID = "ig73fevadbqiec"
+GIA_STUDIO_ID = "wusgagr2t5am6d"
+# Pinned conditioned LTX image supports landscape I2V / FL2AV. Retain queue for portrait and Ref2VA.
+GIA_LTX_CONDITIONING = "1"
+# H3 remains on the Studio conditioning route until mounted Ref2VA weights and live GPU inference are verified.
+GIA_ORIGIN = "https://encoders.gialabs.sh,https://video.gialabs.sh"
+
+[[ratelimits]]
+name = "GIA_LOGIN_LIMIT"
+namespace_id = "882341"
+simple = { limit = 15, period = 60 }
+
+[[ratelimits]]
+name = "GIA_TEXT_LIMIT"
+namespace_id = "882342"
+simple = { limit = 12, period = 60 }
+
+[[ratelimits]]
+name = "GIA_VIDEO_LIMIT"
+namespace_id = "882343"
+simple = { limit = 2, period = 60 }
+
+[[ratelimits]]
+name = "GIA_TOTAL_LIMIT"
+namespace_id = "882344"
+simple = { limit = 20, period = 60 }
+
+[[ratelimits]]
+name = "GIA_POLL_LIMIT"
+namespace_id = "882345"
+simple = { limit = 24, period = 60 }
+
+
+[[r2_buckets]]
+binding = "GIA_VIDEO_OUTPUT"
+bucket_name = "fastvideo-studio"
