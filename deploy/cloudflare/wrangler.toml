@@ -74,6 +74,9 @@ GIA_H3_ID = "2o8a0wyvskiq8i"
 GIA_LONGLIVE_ID = "79btdhjukyblis"
 GIA_LTX_ID = "ig73fevadbqiec"
 GIA_STUDIO_ID = "wusgagr2t5am6d"
+# Pinned conditioned LTX image supports landscape I2V / FL2AV. Retain queue for portrait and Ref2VA.
+GIA_LTX_CONDITIONING = "1"
+# H3 remains on the Studio conditioning route until mounted Ref2VA weights and live GPU inference are verified.
 GIA_ORIGIN = "https://encoders.gialabs.sh,https://video.gialabs.sh"
 
 [[ratelimits]]
