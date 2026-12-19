@@ -1,5 +1,7 @@
 // Same-origin Worker sessions for a public Gia OAuth client. No Gia credential
 // (including a refresh token) is kept in the browser or in the app session.
+// Programmatic callers use a 30-day Bearer render token (GET /auth/token,
+// minted from the cookie session) instead of the 900s session cookie.
 const issuer = 'https://auth.gia.sh';
 const flow = '__Host-gia-encoder-flow', session = '__Host-gia-encoder';
 const encoder = new TextEncoder(), decoder = new TextDecoder('utf-8', { fatal: true });
@@ -43,11 +45,48 @@ async function open(c,name,request) {
     return data.exp>now() ? data : null;
   } catch {return null;}
 }
-export async function getUser(request,env) {
-  const c=config(request,env);
-  if (!c || (request.headers.has('Origin') && request.headers.get('Origin')!==c.origin)) return null;
+// Render tokens: stateless Bearer credentials for programmatic callers
+// (render.py), minted from a signed-in browser session at GET /auth/token.
+// HMAC-SHA256 under a domain-separated key derived from the session secret;
+// payload is readable JSON, integrity comes from the MAC. 30-day expiry.
+const renderTtl=30*24*3600;
+const renderKey=async c=>crypto.subtle.importKey('raw',await sha('gia-render-token-v1 '+c.secret),
+  {name:'HMAC',hash:'SHA-256'},false,['sign','verify']);
+async function mintRenderToken(c,user) {
+  const exp=now()+renderTtl;
+  const payload=encode(encoder.encode(JSON.stringify({sub:user.sub,exp,scope:'render'})));
+  const mac=await crypto.subtle.sign('HMAC',await renderKey(c),encoder.encode('gia_rt_'+payload));
+  return {token:'gia_rt_'+payload+'.'+encode(mac),expires_at:exp,token_type:'Bearer'};
+}
+async function verifyRenderToken(c,token) {
+  try {
+    if (typeof token!=='string' || token.length>1024 || !token.startsWith('gia_rt_')) return null;
+    const [payload,mac,extra]=token.slice(7).split('.');
+    if (!payload || !mac || extra!==undefined) return null;
+    // subtle.verify compares the MAC in constant time.
+    if (!await crypto.subtle.verify('HMAC',await renderKey(c),decode(mac),encoder.encode('gia_rt_'+payload))) return null;
+    const p=JSON.parse(decoder.decode(decode(payload)));
+    if (p.scope!=='render' || !Number.isSafeInteger(p.exp) || p.exp<=now() ||
+        typeof p.sub!=='string' || !p.sub || p.sub.startsWith('svc:')) return null;
+    return {sub:p.sub,email:null,name:null};
+  } catch {return null;}
+}
+async function cookieUser(c,request) {
+  if (request.headers.has('Origin') && request.headers.get('Origin')!==c.origin) return null;
   if (!['GET','HEAD'].includes(request.method) && request.headers.get('Origin')!==c.origin) return null;
   return (await open(c,session,request))?.user ?? null;
+}
+export async function getUser(request,env) {
+  const c=config(request,env);
+  if (!c) return null;
+  const authorization=request.headers.get('authorization');
+  if (authorization!==null) {
+    // Bearer callers are non-browser API clients: no Origin requirement.
+    // An invalid Bearer never falls back to the cookie session.
+    const m=/^Bearer\s+(\S+)$/i.exec(authorization.trim());
+    return m ? verifyRenderToken(c,m[1]) : null;
+  }
+  return cookieUser(c,request);
 }
 function gia(path,init={}) {
   return fetch(issuer+path,{...init,redirect:'manual',signal:AbortSignal.timeout(12000)});
@@ -143,6 +182,13 @@ export async function handleAuth(request,env) {
     if (m==='GET' && pathname==='/auth/google') return await google(c,searchParams);
     if (m==='GET' && pathname==='/auth/callback') return await callback(request,c,searchParams);
     if (m==='GET' && pathname==='/auth/me') return json({user:await getUser(request,env)});
+    if (m==='GET' && pathname==='/auth/token') {
+      // Minting requires the browser cookie session itself, not a Bearer
+      // token, so a leaked render token cannot renew itself.
+      const user=await cookieUser(c,request);
+      if (!user) return fail('login_required',401);
+      return json(await mintRenderToken(c,user));
+    }
     if (m==='POST' && pathname==='/auth/password') return await password(request,c);
     if (m==='POST' && pathname==='/auth/logout') {
       const headers=new Headers(noStore);
