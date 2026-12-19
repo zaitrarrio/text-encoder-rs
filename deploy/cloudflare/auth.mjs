@@ -119,7 +119,7 @@ async function google(c,q) {
   const params=new URLSearchParams({client_id:c.client,redirect_uri:c.callback,response_type:'code',scope:'openid profile email',
     provider:'google',prompt:'select_account',state,nonce,code_challenge_method:'S256',code_challenge:encode(await sha(verifier))});
   return new Response(null,{status:302,headers:{...noStore,'Location':issuer+'/oauth/authorize?'+params,
-    'Set-Cookie':await seal(c,flow,{state,nonce,verifier,returnTo},600)}});
+    'Set-Cookie':await seal(c,flow,{state,nonce,verifier,returnTo},1800)}});
 }
 async function callback(request,c,q) {
   const f=await open(c,flow,request);
