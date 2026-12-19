@@ -1,3 +1,4 @@
+import {plan,studioInput,runtimeInput,BODY_LIMIT,modes} from './conditioning.mjs';
 import {handleAuth,getUser} from './auth.mjs';
 import {page} from './ui.mjs';
 const encoder = new TextEncoder(), noStore={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'};
@@ -37,6 +38,9 @@ async function bounded(r,limit){
 }
 export const options={fastwan:['self-forcing-int4','self-forcing','self-forcing-int8','fastwan','fastwan-int4','fastwan-int8'],h3:['fasth3-v2','fasth3-qad-v2','fasth3-trim-fp8','h3-plug4']};
 export function parseJob(body,kind) {
+ try{return plan(body,kind,legacyJob)}catch{return undefined}
+}
+function legacyJob(body,kind) {
  if(!body||typeof body.prompt!=='string'||!body.prompt.trim()||encoder.encode(body.prompt).length>4096||body.prompt.includes('\0'))return;
  const text=kind==='embeddings';
  if(Object.keys(body).some(k=>!(text?['prompt','format']:(options[kind]?['prompt','frames','seed','model']:['prompt','frames','seed'])).includes(k)))return;
@@ -162,11 +166,72 @@ async function longJob(e,endpoint,tenant,job,input){
  const video=new Uint8Array(decoded.length);for(let i=0;i<video.length;i++)video[i]=decoded.charCodeAt(i);
  return movie(video);
 }
+// Signature binds the result to the submitting user, service, route and queue.
+// A poll always reads a known object key. Provider URLs never reach callers.
+const queuePath=/^\/(fastwan|h3|ltx|longlive)\/jobs\/([\w-]{4,120})\/([a-f0-9]{64})$/;
+function signature(e,tenant,kind,id){
+ return mac(e.GIA_SESSION_SECRET,JSON.stringify(['studio-v1',tenant,e.GIA_STUDIO_ID,kind,id]));
+}
+function identified(res,kind,job){
+ res.headers.set('X-Gia-Requested',kind);
+ res.headers.set('X-Gia-Renderer',job.variant);
+ res.headers.set('X-Gia-Mode',job.mode);
+ return res;
+}
+async function queued(e,tenant,kind,job,id){
+ const endpoint=e.GIA_STUDIO_ID;
+ if(!idOk(endpoint)||!e.GIA_VIDEO_OUTPUT)return error(503,'queue_not_configured');
+ const base='https://api.runpod.ai/v2/'+endpoint+'/';
+ const res=await call(e,base+(id?'status/'+id:'run'),id?undefined:{input:studioInput(job)});
+ if(id&&res.status===404)return error(404,'unknown_job');
+ if(!res.ok)return upstream(res);
+ const r=JSON.parse(new TextDecoder().decode(await bounded(res,131072)));
+ if(!id)id=r.id;
+ if(!validJob(id)||id.length>120||(r.id&&id!==r.id))return error(502,'invalid_job');
+ if(r.status==='IN_QUEUE'||r.status==='IN_PROGRESS'){
+  const poll='/'+kind+'/jobs/'+id+'/'+await signature(e,tenant,kind,id);
+  const reply=json({poll,...(job?{mode:job.mode,renderer:job.variant,requested:kind}:{})},202);
+  reply.headers.set('Retry-After','4');
+  return reply;
+ }
+ if(r.status!=='COMPLETED'||!r.output?.video_url||r.output.error)return error(502,'render_failed');
+ const obj=await e.GIA_VIDEO_OUTPUT.get('jobs/'+id+'/video.mp4');
+ if(!obj||obj.size<12||obj.size>30000000)return error(502,'invalid_video');
+ const reply=movie(obj.body);
+ if(typeof r.output.model==='string'&&/^[a-zA-Z0-9_.-]{1,80}$/.test(r.output.model))
+   reply.headers.set('X-Gia-Renderer',r.output.model);
+ return reply;
+}
+async function conditioned(req,e,tenant,kind,job,prepare){
+ if(job.unsupported)return json({error:'explicit_fallback_required',mode:job.mode,requested:kind,
+    renderer:job.variant,allow_fallback:true,frames:124},422);
+ const {target,mode,variant}=job;
+ // Opt in only after the corresponding dedicated image is rolled out.
+ const dedicated=target==='h3'?e.GIA_H3_CONDITIONING==='1':
+    target==='ltx'&&e.GIA_LTX_CONDITIONING==='1'&&job.orientation==='landscape'&&mode!=='ref2va';
+ if(!dedicated&&(!idOk(e.GIA_STUDIO_ID)||!e.GIA_VIDEO_OUTPUT))return error(503,'queue_not_configured');
+ if(dedicated&&!idOk(requiredIds(e,target)[0]))return error(503,'not_configured');
+ if(prepare){
+  if(!(await e.GIA_POLL_LIMIT.limit({key:'warm:'+tenant})).success)return error(429,'rate_limited');
+  const ok=!dedicated||await ready(e,target,true);
+  return identified(json({ready:ok,transport:dedicated?'sync':'poll',renderer:variant,
+    requested:kind,mode,frames:job.frames,orientation:job.orientation},ok?200:202),kind,job);
+ }
+ if(!(await e.GIA_VIDEO_LIMIT.limit({key:tenant})).success||
+   !(await e.GIA_TOTAL_LIMIT.limit({key:target})).success)return error(429,'rate_limited');
+ if(!dedicated)return identified(await queued(e,tenant,kind,job),kind,job);
+ if(!await ready(e,target))return error(503,'worker_not_ready');
+ const res=await call(e,'https://'+requiredIds(e,target)[0]+'.api.runpod.ai/generate',
+   runtimeInput(job),{'X-Gia-Token':await mac(e.GIA_MODEL_SECRET,target)});
+ if(!res.ok)return upstream(res);
+ if(res.headers.get('content-type')?.split(';')[0]!=='video/mp4')return error(502,'invalid_video');
+ return identified(movie(res.body),kind,job);
+}
 export async function media(req,e){return mediaImpl(req,e)}
 // Private named entrypoints only; never read this identity from the public router.
 export async function serviceMedia(req,e,principal){
  const {origin,pathname,search}=new URL(req.url);
- const valid=(origin===hosts[1]&&/^\/(fastwan(?:\/embeddings)?|ltx|h3)(?:\/prepare)?$/.test(pathname))||(origin===hosts[0]&&/^\/longlive(?:\/prepare|\/jobs\/[\w-]{4,150}\/[a-f0-9]{64})?$/.test(pathname));
+ const valid=(origin===hosts[1]&&(queuePath.test(pathname)||/^\/(longlive|fastwan(?:\/embeddings)?|ltx|h3)(?:\/prepare)?$/.test(pathname)))||(origin===hosts[0]&&/^\/longlive(?:\/prepare|\/jobs\/[\w-]{4,150}\/[a-f0-9]{64})?$/.test(pathname));
  if(search||!valid||!(/^studio$|^mcp:[a-f0-9]{64}$/.test(principal))||!(req.method==='POST'&&!pathname.includes('/jobs/')||req.method==='GET'&&pathname.includes('/jobs/')))return error(404,'not_found');
  return mediaImpl(req,e,principal);
 }
@@ -181,22 +246,34 @@ async function mediaImpl(req,e,principal=null){
  }
  const canUse=id=>!!e.RUNPOD_API_KEY&&!!e.GIA_MODEL_SECRET&&idOk(id);
  const wanReady=canUse(e.GIA_FASTWAN_ID);
- const endpoints=video?{ltx:canUse(e.GIA_LTX_ID),fastwan:wanReady,embeddings:wanReady,h3:canUse(e.GIA_H3_ID)}:
+ const endpoints=video?{longlive:wanReady&&idOk(e.GIA_LONGLIVE_ID),ltx:canUse(e.GIA_LTX_ID),fastwan:wanReady,embeddings:wanReady,h3:canUse(e.GIA_H3_ID)}:
    {longlive:wanReady&&idOk(e.GIA_LONGLIVE_ID)};
+ if(video&&path==='/capabilities'&&req.method==='GET')return json({
+  modes,conditioned:{fastwan:['i2v'],ltx:['i2v','fl2av','ref2va'],h3:['i2v','fl2av','ref2va'],longlive:[]},
+  fallback:{renderer:'h3-plug4',requires:'allow_fallback',frames:124},
+  image:{mime:['image/png','image/jpeg'],max_bytes:1048576,total_bytes:3145728,max_edge:4096,max_references:4,ltx_native_references:1},
+  transports:['video/mp4','poll'],queue_configured:!!e.GIA_VIDEO_OUTPUT&&idOk(e.GIA_STUDIO_ID)
+ });
  if(path==='/health'&&req.method==='GET')return json({endpoints,scope:'configuration',auth:'Gia',embeddingProvider:'fastwan'});
  const prepare=req.method==='POST'&&path.endsWith('/prepare');
  const route=prepare?path.slice(1,-8):path.slice(1);
  const kind=route==='fastwan/embeddings'?'embeddings':route==='embeddings'?null:route;
- if(req.method==='GET'&&(path==='/'||Object.hasOwn(endpoints,kind))){
+ if(req.method==='GET'&&!(video&&kind==='longlive')&&(path==='/'||Object.hasOwn(endpoints,kind))){
    const nonce=crypto.randomUUID().replaceAll('-','');
    return new Response(page(video).replaceAll('__CSP_NONCE__',nonce),{headers:{...noStore,'Content-Type':'text/html;charset=UTF-8',
     'Content-Security-Policy':"default-src 'none'; script-src 'nonce-"+nonce+"'; style-src 'unsafe-inline'; connect-src 'self'; media-src blob:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"}});
  }
- const poll=!video&&req.method==='GET'&&/^\/longlive\/jobs\/([\w-]{4,150})\/([a-f0-9]{64})$/.exec(path);
- if(!poll&&!(req.method==='POST'&&Object.hasOwn(endpoints,kind)))return error(404,'not_found');
+ const ticket=video&&req.method==='GET'&&queuePath.exec(path);
+ const poll=req.method==='GET'&&/^\/longlive\/jobs\/([\w-]{4,150})\/([a-f0-9]{64})$/.exec(path);
+ if(!ticket&&!poll&&!(req.method==='POST'&&Object.hasOwn(endpoints,kind)))return error(404,'not_found');
  const user=principal?{sub:principal}:await getUser(req,e);
  if(!user)return error(401,'login_required');
  const tenant=await mac(e.GIA_SESSION_SECRET,JSON.stringify([principal?'gia:service-tenant':'gia:tenant',user.sub]));
+ if(ticket&&equal(await signature(e,tenant,ticket[1],ticket[2]),ticket[3])){
+   if(!(await e.GIA_POLL_LIMIT.limit({key:tenant})).success)return error(429,'rate_limited');
+   return queued(e,tenant,ticket[1],null,ticket[2]);
+ }
+ if(ticket&&!poll)return error(404,'unknown_job');
  if(poll){
    if(!endpoints.longlive||!equal(await mac(e.GIA_SESSION_SECRET,JSON.stringify([tenant,e.GIA_LONGLIVE_ID,poll[1]])),poll[2]))return error(404,'unknown_job');
    if(!(await e.GIA_POLL_LIMIT.limit({key:tenant})).success)return error(429,'rate_limited');
@@ -204,8 +281,12 @@ async function mediaImpl(req,e,principal=null){
  }
  if(!endpoints[kind])return error(503,'not_configured');
  if(req.headers.get('content-type')?.split(';')[0].toLowerCase()!=='application/json')return error(415,'json_required');
- let job;try{job=parseJob(JSON.parse(new TextDecoder('utf8',{fatal:true}).decode(await bounded(req,26000))),kind)}catch{}
+ let job;try{job=parseJob(JSON.parse(new TextDecoder('utf8',{fatal:true}).decode(await bounded(req,kind==='embeddings'?26000:BODY_LIMIT))),kind)}catch{}
  if(!job)return error(400,'invalid_request');
+ if(job.mode){
+   if(!video)return error(400,'use_video_origin_for_conditioning');
+   return conditioned(req,e,tenant,kind,job,prepare);
+ }
  if(prepare){
    if(!(await e.GIA_POLL_LIMIT.limit({key:'warm:'+tenant})).success)return error(429,'rate_limited');
    const ok=await ready(e,kind,true);return json({ready:ok},ok?200:202);

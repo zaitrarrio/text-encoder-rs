@@ -73,6 +73,7 @@ GIA_FASTWAN_ID = "fc93bc4l68gpn4"
 GIA_H3_ID = "2o8a0wyvskiq8i"
 GIA_LONGLIVE_ID = "79btdhjukyblis"
 GIA_LTX_ID = "ig73fevadbqiec"
+GIA_STUDIO_ID = "wusgagr2t5am6d"
 GIA_ORIGIN = "https://encoders.gialabs.sh,https://video.gialabs.sh"
 
 [[ratelimits]]
@@ -100,3 +101,7 @@ name = "GIA_POLL_LIMIT"
 namespace_id = "882345"
 simple = { limit = 24, period = 60 }
 
+
+[[r2_buckets]]
+binding = "GIA_VIDEO_OUTPUT"
+bucket_name = "fastvideo-studio"
