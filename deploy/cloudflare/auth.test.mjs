@@ -50,6 +50,9 @@ test('password login issues encrypted host-bound session and supports logout',as
 test('Google authorization validates state, PKCE S256, issuer, nonce and signed ID token on second origin',async t=>{
   const start=await handleAuth(new Request(app2+'/auth/google'),env);
   assert.equal(start.status,302);
+  // Flow cookie must outlive a slow Google sign-in: 1800s, host-bound attrs.
+  assert.match(start.headers.getSetCookie()[0],
+    /^__Host-gia-encoder-flow=[^;]+; Path=\/; Max-Age=1800; Secure; HttpOnly; SameSite=Lax$/);
   const url=new URL(start.headers.get('Location'));
   const q=url.searchParams;
   assert.equal(url.origin,issuer);
