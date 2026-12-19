@@ -35,11 +35,43 @@ async function bounded(r,limit){
  for(;;){const {value,done}=await reader.read();if(done)break;size+=value.byteLength;if(size>limit){await reader.cancel();throw Error('size')}chunks.push(value)}
  const out=new Uint8Array(size);let pos=0;for(const chunk of chunks){out.set(chunk,pos);pos+=chunk.length}return out;
 }
+// LTX's only client-controlled conditioning input: canonical RFC 4648 raw JPEG/PNG.
+// Inspect bounded headers here to reject malformed/wrong-size references before waking a GPU.
+// Native runtime decodes and stores the validated bytes in an internally named file.
+const LTX_IMAGE_B64_MAX=1398104, LTX_IMAGE_BYTES_MAX=1048576, LTX_IMAGE_JSON_MAX=1425000;
+function ltxImage(value){
+ if(typeof value!=='string'||!value.length||value.length>LTX_IMAGE_B64_MAX||value.length%4||!/^[A-Za-z0-9+/]+={0,2}$/.test(value))return false;
+ try{
+  const s=atob(value);
+  if(s.length>LTX_IMAGE_BYTES_MAX||btoa(s)!==value)return false;
+  const byte=i=>s.charCodeAt(i), u16=i=>byte(i)*256+byte(i+1),
+   u32=i=>byte(i)*16777216+byte(i+1)*65536+byte(i+2)*256+byte(i+3);
+  if(s.length>=33&&[137,80,78,71,13,10,26,10].every((n,i)=>byte(i)===n))
+   return u32(8)===13&&s.slice(12,16)==='IHDR'&&u32(16)===832&&u32(20)===480;
+  if(s.length<4||byte(0)!==255||byte(1)!==216||byte(2)!==255)return false;
+  // JPEG segments carry a BE length including its two length bytes. Read only to SOF.
+  let i=2;
+  while(i<s.length){
+   if(byte(i++)!==255)return false;
+   while(i<s.length&&byte(i)===255)i++;
+   if(i>=s.length)return false;
+   const marker=byte(i++);
+   if(marker===0||marker===216||marker===217||marker===218)return false;
+   if(marker===1||(marker>=208&&marker<=215))continue;
+   if(i+2>s.length)return false;
+   const n=u16(i);
+   if(n<2||i+n>s.length)return false;
+   if([192,193,194].includes(marker))return n>=8&&u16(i+3)===480&&u16(i+5)===832;
+   i+=n;
+  }
+  return false;
+ }catch{return false;}
+}
 export const options={fastwan:['self-forcing-int4','self-forcing','self-forcing-int8','fastwan','fastwan-int4','fastwan-int8'],h3:['fasth3-v2','fasth3-qad-v2','fasth3-trim-fp8','h3-plug4']};
 export function parseJob(body,kind) {
  if(!body||typeof body.prompt!=='string'||!body.prompt.trim()||encoder.encode(body.prompt).length>4096||body.prompt.includes('\0'))return;
  const text=kind==='embeddings';
- if(Object.keys(body).some(k=>!(text?['prompt','format']:(options[kind]?['prompt','frames','seed','model']:['prompt','frames','seed'])).includes(k)))return;
+ if(Object.keys(body).some(k=>!(text?['prompt','format']:(options[kind]?['prompt','frames','seed','model']:['prompt','frames','seed',...(kind==='ltx'?['first_image_b64']:[])])).includes(k)))return;
  if(text){
    const {format='safetensors',prompt}=body;
    if(['safetensors','emb1'].includes(format))return {format,prompt};
@@ -54,6 +86,10 @@ export function parseJob(body,kind) {
    return {prompt,seed,frames,model};
  }
  if(kind==='ltx'?(frames<9||frames>121||frames%8!==1):(frames<1||frames>120))return;
+ if(kind==='ltx'&&Object.hasOwn(body,'first_image_b64')){
+   if(!ltxImage(body.first_image_b64))return;
+   return {prompt,seed,frames,first_image_b64:body.first_image_b64};
+ }
  return {prompt,seed,frames};
 }
 export function embedding(bytes){
@@ -204,8 +240,8 @@ async function mediaImpl(req,e,principal=null){
  }
  if(!endpoints[kind])return error(503,'not_configured');
  if(req.headers.get('content-type')?.split(';')[0].toLowerCase()!=='application/json')return error(415,'json_required');
- let job;try{job=parseJob(JSON.parse(new TextDecoder('utf8',{fatal:true}).decode(await bounded(req,26000))),kind)}catch{}
- if(!job)return error(400,'invalid_request');
+ let job;try{job=parseJob(JSON.parse(new TextDecoder('utf8',{fatal:true}).decode(await bounded(req,kind==='ltx'&&!prepare?LTX_IMAGE_JSON_MAX:26000))),kind)}catch{}
+ if(!job||prepare&&Object.hasOwn(job,'first_image_b64'))return error(400,'invalid_request');
  if(prepare){
    if(!(await e.GIA_POLL_LIMIT.limit({key:'warm:'+tenant})).success)return error(429,'rate_limited');
    const ok=await ready(e,kind,true);return json({ready:ok},ok?200:202);
