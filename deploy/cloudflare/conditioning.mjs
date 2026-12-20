@@ -2,7 +2,10 @@
 export const BODY_LIMIT=4300000;
 const MiB=1<<20;
 export const modes=['t2v','i2v','fl2av','ref2va'];
-const fields=['mode','task','first_image','last_image','references','orientation','allow_fallback'];
+const fields=['mode','task','first_image','last_image','references','orientation','allow_fallback','width','height'];
+// Conditioned output sizes are allowlisted: 480-class defaults plus the
+// 768-class trained grid (480-wide portrait showed decode seams/ghosting).
+const sizes=[[480,832],[832,480],[768,1344],[1344,768],[720,1280],[1280,720]];
 const aliases={fl2va:'fl2av',fl2v:'fl2av',ref2v:'ref2va'};
 const own=(o,k)=>Object.hasOwn(o,k);
 const fail=()=>{throw new Error('invalid_conditioning')};
@@ -63,8 +66,17 @@ export function plan(body,family,legacy){
  if(typeof allow_fallback!=='boolean'||!['portrait','landscape'].includes(orientation))fail();
  const bare=Object.fromEntries(Object.entries(body).filter(([k])=>!fields.includes(k)));
  const inputs=images(body,mode);
+ // Optional explicit size: both dimensions, allowlisted, orientation-consistent.
+ // Absent means the historical default; never silently ignore a requested size.
+ let size;
+ if(own(body,'width')||own(body,'height')){
+  const {width,height}=body;
+  if(!sizes.some(([w,h])=>w===width&&h===height))fail();
+  if((orientation==='portrait')!==(width<height))fail();
+  size={width,height};
+ }
  if(mode==='t2v'){
-  if(orientation!=='landscape')fail();
+  if(orientation!=='landscape'||size)fail();
   return legacy(bare,family);
  }
  if(Object.keys(bare).some(k=>!['prompt','frames','model','seed'].includes(k)))fail();
@@ -82,17 +94,19 @@ export function plan(body,family,legacy){
  if(!Number.isInteger(frames))fail();
  if(target==='fastwan'?(frames<9||frames>161||frames%4!==1):
     target==='h3'?frames!==124:(frames<9||frames>121||frames%8!==1))fail();
- return {mode,target,variant,frames,prompt,seed,orientation,inputs};
+ return {mode,target,variant,frames,prompt,seed,orientation,inputs,...size};
 }
 export function studioInput(job){
  const {mode,target,variant,frames,prompt,seed,orientation,inputs}=job;
  let [width,height]=variant==='ltx25-ref2v'?[1280,720]:[832,480];
  if(orientation==='portrait')[width,height]=[height,width];
+ if(job.width!==undefined)[width,height]=[job.width,job.height];
  const task=mode==='ref2va'?'ref2v':mode==='fl2av'||target==='h3'?'fl2v':'i2v';
  return {op:'generate',engine:target==='h3'?'h3':'fastvideo',model:variant,task,
    prompt,seed,width,height,frames,inputs};
 }
 export function runtimeInput(job){
  const {mode,target,variant,frames,prompt,seed,orientation,inputs}=job;
- return {prompt,frames,seed,mode,...inputs,...(target==='h3'?{model:variant,orientation}:{})};
+ const size=job.width!==undefined?{width:job.width,height:job.height}:{};
+ return {prompt,frames,seed,mode,...inputs,...size,...(target==='h3'?{model:variant,orientation}:{})};
 }
