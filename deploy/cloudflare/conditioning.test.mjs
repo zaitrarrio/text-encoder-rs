@@ -81,3 +81,21 @@ test('dedicated route sends images exactly once and never replays on failure',as
  assert.equal(res.status,502);
  assert(!(await res.text()).includes('secret'));
 });
+test('explicit size: default unchanged, 768 portrait passes through, invalid rejected',async()=>{
+ const job={prompt:'x',mode:'ref2va',references:[a],orientation:'portrait'};
+ const d=studioInput(parseJob(job,'h3'));
+ assert.deepEqual([d.width,d.height],[480,832]);
+ const p=parseJob({...job,width:768,height:1344},'h3');
+ assert.deepEqual([p.width,p.height],[768,1344]);
+ const s=studioInput(p);
+ assert.deepEqual([s.width,s.height],[768,1344]);
+ const l=studioInput(parseJob({prompt:'x',mode:'ref2va',references:[a],width:1344,height:768},'h3'));
+ assert.deepEqual([l.width,l.height],[1344,768]);
+ for(const change of [{width:768},{height:1344},{width:512,height:896},{width:768,height:1345},
+   {width:'768',height:1344},{width:1344,height:768},{width:768,height:1344,orientation:'landscape'},
+   {width:768,height:1344,unknown_key:1}]){
+  assert.equal((await send('/h3',{...job,...change})).status,400,JSON.stringify(change));
+ }
+ // Size on T2V is rejected rather than silently ignored.
+ assert.equal((await send('/h3',{prompt:'x',mode:'t2v',width:1344,height:768})).status,400);
+});
