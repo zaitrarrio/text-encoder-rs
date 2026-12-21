@@ -53,8 +53,8 @@ test('Gia login, preparation, all five native adapters and tenant-bound LongLive
       {id:job,status:'COMPLETED',output:{mime:'video/mp4',video_b64:mp4.toString('base64')}});
     assert.fail('Unexpected remote adapter '+url);
   });
-  const request=(origin,path,cookie,body)=>media(new Request(origin+path,{
-    method:body?'POST':'GET',headers:{Origin:origin,Cookie:cookie,'Content-Type':'application/json'},
+  const request=(origin,path,cookie,body,headers={})=>media(new Request(origin+path,{
+    method:body?'POST':'GET',headers:{Origin:origin,Cookie:cookie,'Content-Type':'application/json',...headers},
     body:body?JSON.stringify(body):undefined
   }),env);
   async function login(origin,who) {
@@ -75,8 +75,16 @@ test('Gia login, preparation, all five native adapters and tenant-bound LongLive
   assert.equal((await request(vid,'/fastwan/embeddings/prepare','',text)).status,401);
   assert.equal((await request(enc,'/text',alice,text)).status,404);
   assert.equal((await request(vid,'/embeddings',videoAlice,text)).status,404);
+  const expectedAlice={'X-Gia-Expected-Subject':'user-alice'};
+  assert.equal((await request(enc,'/longlive','',longlive,expectedAlice)).status,401);
+  for(const path of ['/longlive/prepare','/longlive']){
+    const stale=await request(enc,path,bob,longlive,expectedAlice);
+    assert.equal(stale.status,409);
+    assert.deepEqual(await stale.json(),{error:'account_changed'});
+  }
   assert.equal(calls.length,0);
-  const cold=await request(vid,'/fastwan/embeddings/prepare',videoAlice,text);
+  const cold=await request(vid,'/fastwan/embeddings/prepare',videoAlice,text,expectedAlice);
+  assert.ok(calls.every(call=>!call.headers.has('X-Gia-Expected-Subject')));
   assert.equal(cold.status,202);
   assert.deepEqual(await cold.json(),{ready:false});
   starting=false;

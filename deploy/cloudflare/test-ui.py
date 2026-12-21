@@ -16,7 +16,7 @@ with sync_playwright() as p:
         is_video=mode!='longlive'
         path='/fastwan/embeddings' if mode=='embeddings' else '/'+mode
         host=('video' if is_video else 'encoders')+'.gialabs.sh'
-        requests=[]; errors=[]; redirects=[]
+        requests=[]; errors=[]; redirects=[]; users=[]
         tab.add_init_script("Object.defineProperty(window,'sessionStorage',{get(){throw Error('blocked')}})")
         tab.on('pageerror', lambda e:errors.append(str(e)))
         def handle(route):
@@ -28,20 +28,23 @@ with sync_playwright() as p:
             if x in (path,'/') and req.method=='GET':
                 return route.fulfill(body=html[is_video],content_type="text/html; charset=utf-8",
                     headers={'Content-Security-Policy':f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; connect-src 'self'; media-src blob:; form-action 'self'"})
-            if x=='/auth/google':
+            if x in ('/auth/login','/auth/switch'):
+                users.append({'email':'test@example.com' if x=='/auth/login' else 'second@example.com','sub':x})
                 query=parse_qs(u.query)
                 assert query=={'returnTo':[path]}
                 redirects.append(query['returnTo'][0])
                 # Playwright only intercepts the first URL of a 3xx chain.
                 # Keep this fixture offline. The signed 303 is tested by Node.
                 return route.fulfill(content_type='text/html',body='<script>location.replace('+json.dumps(redirects[-1])+')</script>')
-            if x=='/auth/me' or x=='/auth/logout':
-                return route.fulfill(json={'user':None})
-            if x=='/auth/password':
-                if req.post_data_json['password']=='wrong':return route.fulfill(status=401,json={'error':'invalid_credentials'})
-                return route.fulfill(json={'user':{'email':'test@example.com','sub':'user-1'}})
+            if x in ('/auth/me','/auth/logout'):
+                if x=='/auth/logout':
+                    assert req.method=='POST'
+                    users.clear()
+                return route.fulfill(json={'user':users[-1] if users else None})
             if x=='/health':return route.fulfill(json={'endpoints':{mode:ready}})
-            if x==path+'/prepare' and req.method=='POST':return route.fulfill(json={'ready':True})
+            if x==path+'/prepare' and req.method=='POST':
+                assert req.headers['x-gia-expected-subject']==quote(users[-1]['sub'],safe='')
+                return route.fulfill(json={'ready':True})
             if x==path and req.method=='POST':
                 requests.append(req.post_data_json)
                 if mode=='longlive':return route.fulfill(status=202,json={'poll':poll_path})
@@ -57,24 +60,29 @@ with sync_playwright() as p:
         expect(tab.locator('#api')).to_have_text('POST '+path)
         expect(tab.locator('#embeddings')).to_have_attribute('href','https://video.gialabs.sh/fastwan/embeddings')
         tab.wait_for_selector('#login')
-        assert tab.locator('#google').get_attribute('href')=='/auth/google?returnTo='+quote(path,safe='')
+        expect(tab.locator('#login')).to_have_text('Continue with Gia')
+        assert tab.locator('#login').get_attribute('href')=='/auth/login?returnTo='+quote(path,safe='')
+        assert tab.locator('input[type=password]').count()==0
+        if os.getenv('SNAP') and ready: tab.screenshot(path='/tmp/console-'+mode+'.png',full_page=True)
         with tab.expect_request('https://'+host+path):
-            tab.click('#google')
+            tab.click('#login')
         assert redirects==[path]
-        tab.wait_for_selector('#login')
+        expect(tab.locator('#identity')).to_have_text('test@example.com')
+        expect(tab.get_by_text('Manage account')).to_have_attribute('href','https://account.gia.sh/')
+        assert tab.locator('#switch').get_attribute('href')=='/auth/switch?returnTo='+quote(path,safe='')
+        with tab.expect_request('https://'+host+path):
+            tab.click('#switch')
+        assert redirects==[path,path]
+        expect(tab.locator('#identity')).to_have_text('second@example.com')
         expect(tab.locator('nav a[aria-current]')).to_have_attribute('id',mode)
         assert tab.url=='https://'+host+path
         assert tab.locator('#run').is_disabled()
-        if os.getenv('SNAP') and ready: tab.screenshot(path='/tmp/console-'+mode+'.png',full_page=True)
         tab.set_viewport_size({'width':320,'height':850})
         assert tab.locator('nav a').count()==5
         for item in tab.locator('nav a').all():
             expect(item).to_be_in_viewport()
         assert tab.evaluate('document.body.scrollWidth<=innerWidth')
-        tab.fill('#email','test@example.com');tab.fill('#password','wrong');tab.click('#enter')
-        tab.wait_for_selector('#error')
-        assert tab.input_value('#password')==''
-        tab.fill('#password','test');tab.click('#enter');tab.wait_for_selector('#logout')
+        tab.wait_for_selector('#logout')
         assert not requests
         tab.fill('#prompt','☀'*2000)
         assert tab.is_disabled('#run')
@@ -188,15 +196,18 @@ with sync_playwright() as p:
             if x=='/longlive' and req.method=='GET':return route.fulfill(body=html[False],content_type='text/html')
             if x=='/health':return route.fulfill(json={'endpoints':{'longlive':True}})
             if x=='/auth/me':return route.fulfill(json={'user':user})
-            if x=='/auth/password':return route.fulfill(json={'user':{'sub':'user-1'}})
+            if x=='/auth/login':
+                assert parse_qs(u.query)=={'returnTo':['/longlive']}
+                return route.fulfill(content_type='text/html',body='<p>Mock Gia sign-in</p>')
             if x=='/auth/logout':return route.fulfill(json={'user':None})
             calls.append((req.method,x))
             if x=='/longlive/prepare':return route.fulfill(json={'ready':True})
             if x=='/longlive':return route.fulfill(status=202,json={'poll':poll_path})
+            assert req.headers['x-gia-expected-subject']=='user-1'
             assert x==poll_path and req.method=='GET'
             if len(calls)==3:return route.fulfill(status=401,json={'error':'login_required'})
             return route.fulfill(body=b'fixture',content_type='video/mp4')
-        tab.route('**/*',queued)
+        tab.context.route('**/*',queued)
         tab.goto('https://encoders.gialabs.sh/longlive')
         tab.fill('#prompt','Private prompt');tab.click('#run')
         expect(tab.locator('#feedback')).to_contain_text('Job accepted')
@@ -209,8 +220,19 @@ with sync_playwright() as p:
             user={'sub':'user-1'}
             tab.reload()
         tab.wait_for_selector('#login',timeout=8000)
-        tab.fill('#email','me@example.com');tab.fill('#password','test');tab.click('#enter')
+        user=None
+        with tab.context.expect_page() as popup:
+            tab.click('#login')
+        signin=popup.value
+        expect(signin.locator('p')).to_have_text('Mock Gia sign-in')
+        assert signin.evaluate('!window.opener')
+        tab.click('#check')
+        expect(tab.locator('#error')).to_contain_text('Finish signing in')
+        user={'sub':'user-1'}
+        signin.close()
+        tab.evaluate("window.dispatchEvent(new Event('focus'))")
         tab.wait_for_selector('#download')
+        if blocked: assert tab.input_value('#prompt')=='Private prompt'
         assert calls==[('POST','/longlive/prepare'),('POST','/longlive'),('GET',poll_path),('GET',poll_path)],calls
         if not blocked:
             assert tab.evaluate("sessionStorage.getItem('gia-longlive-v1')")==None

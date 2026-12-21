@@ -113,24 +113,44 @@ async function password(request,c) {
   if (!result.ok || p.sub!==result.user?.id) return fail('invalid_identity',401);
   return login(c,p,false);
 }
-async function google(c,q) {
+async function authorize(c,q,route) {
   const state=encode(random(32)),nonce=encode(random(32)),verifier=encode(random(32));
   const returnTo=returnPath(c,q.getAll('returnTo').length===1 ? q.get('returnTo') : null);
   const params=new URLSearchParams({client_id:c.client,redirect_uri:c.callback,response_type:'code',scope:'openid profile email',
-    provider:'google',prompt:'select_account',state,nonce,code_challenge_method:'S256',code_challenge:encode(await sha(verifier))});
+    state,nonce,code_challenge_method:'S256',code_challenge:encode(await sha(verifier))});
+  // The default entry allows Gia to reuse its session. Never copy provider,
+  // prompt or callback parameters supplied by the browser.
+  if (route==='/auth/google') params.set('provider','google');
+  if (route==='/auth/google' || route==='/auth/switch') params.set('prompt','select_account');
   return new Response(null,{status:302,headers:{...noStore,'Location':issuer+'/oauth/authorize?'+params,
     'Set-Cookie':await seal(c,flow,{state,nonce,verifier,returnTo},600)}});
 }
 async function callback(request,c,q) {
   const f=await open(c,flow,request);
-  const denied=()=>json({error:'authorization_failed'},401,{...noStore,'Set-Cookie':cookie(flow,'',0)});
+  const denied=(status=401)=>{
+    const headers={...noStore,'Set-Cookie':cookie(flow,'',0)};
+    if (!request.headers.get('accept')?.includes('text/html')) {
+      return json({error:status===401?'authorization_failed':'identity_unavailable'},status,headers);
+    }
+    // Keep the retry destination local and independent of any callback input.
+    const back=returnPath(c,f?.returnTo);
+    headers['Content-Type']='text/html; charset=utf-8';
+    headers['Content-Security-Policy']="default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+    return new Response(`<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Gia · Sign-in interrupted</title>
+<style>body{margin:14vh auto;max-width:28rem;padding:1.5rem;background:#121316;color:#faf8f2;font:1rem/1.6 system-ui}a{color:#f4be66}h1{font-size:1.8rem}</style>
+<main>Gia · Media console<h1>Sign-in interrupted</h1><p>Return to the console to try again. No render was submitted.</p>
+<a href="${back}">Back to the console</a></main></html>`,{status,headers});
+  };
   if (!f || q.getAll('state').length!==1 || q.get('state')!==f.state || q.getAll('code').length!==1 || !q.get('code') ||
       q.has('error') || q.getAll('iss').length>1 || (q.has('iss') && q.get('iss')!==issuer)) return denied();
   const body=new URLSearchParams({client_id:c.client,redirect_uri:c.callback,code:q.get('code'),code_verifier:f.verifier,grant_type:'authorization_code'});
-  const res=await gia('/oauth/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:body.toString()});
-  if (!res.ok) return denied();
-  const tokens=await res.json();
-  return login(c,await claims(tokens.id_token,c.client,f.nonce),f.returnTo || '/');
+  try {
+    const res=await gia('/oauth/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:body.toString()});
+    if (!res.ok) return denied();
+    const tokens=await res.json();
+    return await login(c,await claims(tokens.id_token,c.client,f.nonce),f.returnTo || '/');
+  } catch {return denied(503);}
 }
 export async function handleAuth(request,env) {
   const {pathname,searchParams}=new URL(request.url);
@@ -140,7 +160,7 @@ export async function handleAuth(request,env) {
   const m=request.method;
   if (m==='POST' && request.headers.get('Origin')!==c.origin) return fail('origin_denied',403);
   try {
-    if (m==='GET' && pathname==='/auth/google') return await google(c,searchParams);
+    if (m==='GET' && ['/auth/login','/auth/switch','/auth/google'].includes(pathname)) return await authorize(c,searchParams,pathname);
     if (m==='GET' && pathname==='/auth/callback') return await callback(request,c,searchParams);
     if (m==='GET' && pathname==='/auth/me') return json({user:await getUser(request,env)});
     if (m==='POST' && pathname==='/auth/password') return await password(request,c);
