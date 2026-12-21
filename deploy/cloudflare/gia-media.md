@@ -1,6 +1,10 @@
 # Gia media services
 
-Use the links below in a browser. Each origin has its own secure Gia session. Email/password sign-in uses Gia Identity. Google uses its OAuth authorization code flow with PKCE, nonce and an encrypted return path. Account creation, password recovery and Google consent live with Gia Identity. Direct requests must come from the same origin with its session cookie.
+Choose **Continue with Gia** on any console below. Gia Identity handles sign-in, account creation and recovery at `auth.gia.sh`. An existing Gia session can take you straight back to the selected console. **Switch account** opens the account chooser. **Manage account** opens `account.gia.sh`. Signing out of a console clears its host session and pending job link. Other Gia sessions stay active.
+
+If you have entered a prompt or have a pending job, Gia opens in a separate tab. Return to the original tab to keep working. Use **Check sign-in** if the account has not refreshed. The console keeps prompts in memory and resumes only polling for the same account. Sign-in never starts or resubmits a generation.
+
+Each origin keeps its own encrypted, host-only session. `GET /auth/login` and `GET /auth/switch` accept a single `returnTo` console path. Only the switch route requests the Gia account chooser. Both use the existing OAuth code flow with PKCE S256, state, nonce and a host-bound encrypted return path. Existing direct clients can still use `/auth/google` or `/auth/password`. Browser requests must use the session on their own origin. The console includes an optional `X-Gia-Expected-Subject` precondition on render, preparation and polling requests. A changed account returns HTTP 409 before provider access. The header cannot authenticate a request.
 
 | Console and POST path | Input besides prompt | Output |
 | --- | --- | --- |

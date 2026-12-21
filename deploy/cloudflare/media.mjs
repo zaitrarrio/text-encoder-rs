@@ -241,7 +241,7 @@ async function mediaImpl(req,e,principal=null){
  if(!hosts.includes(origin))return error(404,'unknown_origin');
  if(!video&&path.startsWith('/internal/weights/'))return weight(req,e,path.slice('/internal/weights/'.length));
  if(path.startsWith('/auth/')){
-   if((path==='/auth/password'||path==='/auth/google')&&!(await e.GIA_LOGIN_LIMIT.limit({key:req.headers.get('cf-connecting-ip')||'unknown'})).success)return error(429,'rate_limited');
+   if(['/auth/login','/auth/switch','/auth/password','/auth/google'].includes(path)&&!(await e.GIA_LOGIN_LIMIT.limit({key:req.headers.get('cf-connecting-ip')||'unknown'})).success)return error(429,'rate_limited');
    return handleAuth(req,e);
  }
  const canUse=id=>!!e.RUNPOD_API_KEY&&!!e.GIA_MODEL_SECRET&&idOk(id);
@@ -268,6 +268,10 @@ async function mediaImpl(req,e,principal=null){
  if(!ticket&&!poll&&!(req.method==='POST'&&Object.hasOwn(endpoints,kind)))return error(404,'not_found');
  const user=principal?{sub:principal}:await getUser(req,e);
  if(!user)return error(401,'login_required');
+ // A second tab may switch accounts during warm-up. This precondition can
+ // only reject a request. The session remains the source of user identity.
+ const expected=req.headers.get('X-Gia-Expected-Subject');
+ if(!principal&&expected!==null&&expected!==encodeURIComponent(user.sub))return error(409,'account_changed');
  const tenant=await mac(e.GIA_SESSION_SECRET,JSON.stringify([principal?'gia:service-tenant':'gia:tenant',user.sub]));
  if(ticket&&equal(await signature(e,tenant,ticket[1],ticket[2]),ticket[3])){
    if(!(await e.GIA_POLL_LIMIT.limit({key:tenant})).success)return error(429,'rate_limited');

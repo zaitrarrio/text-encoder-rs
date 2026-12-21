@@ -82,3 +82,13 @@ test('a longer render sends progress while waiting, framing every byte without a
    const last=JSON.parse(t.trim().split('\n').at(-1));assert.equal(last.status,'failed');assert([502,503].includes(last.code));
  }
 });
+
+test('all media sign-in entry points share login rate limits',async()=>{
+ const settings={...env,GIA_LOGIN_LIMIT:{limit:async()=>({success:false})}};
+ for(const action of ['login','switch','google','password']){
+  const result=await media(api('/auth/'+action,action==='password'?'POST':'GET'),settings);
+  assert.equal(result.status,429);
+  assert.equal(result.headers.has('set-cookie'),false);
+ }
+ assert.equal((await media(api('/auth/me'),settings)).status,200);
+});

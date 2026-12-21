@@ -22,7 +22,7 @@ export function page(isVideo) {
 [hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif}
 header,main,footer{width:min(1080px,92%);margin:auto}
-header,nav,.row,.between,.brand,.action,button,.google,footer{display:flex;align-items:center}
+header,nav,.row,.between,.brand,.action,button,footer{display:flex;align-items:center}
 header,.between,footer{justify-content:space-between}
 header,footer{min-height:76px}
 header{border-bottom:1px solid var(--line)}
@@ -46,16 +46,20 @@ p,small,footer,.meta{color:var(--secondary)}
 section{min-width:0;background:var(--card);border:1px solid var(--line);padding:26px;border-radius:16px}
 section p{font-size:14px;margin:7px 0 17px}
 label{display:block;color:#e3e9e6;font-size:14px}
-input,select,button,.google,.action,textarea{width:100%;min-height:44px;font:inherit;color:inherit;border:1px solid #3d4442;border-radius:8px;padding:10px 12px;background:#101313}
+input,select,button,.action,textarea{width:100%;min-height:44px;font:inherit;color:inherit;border:1px solid #3d4442;border-radius:8px;padding:10px 12px;background:#101313}
 input,textarea,select{margin:7px 0 16px;font-size:16px}
 textarea{resize:vertical;min-height:128px;display:block;line-height:1.53;margin-bottom:6px;padding:14px}
 ::placeholder{color:#909a95}
-.google,button,.action{cursor:pointer;justify-content:center;gap:10px;font-weight:550;background:#242827}
-button:hover,.google:hover,.action:hover{filter:brightness(1.12);text-decoration:none}
+button,.action{cursor:pointer;justify-content:center;gap:10px;font-weight:550;background:#242827}
+button:hover,.action:hover{filter:brightness(1.12);text-decoration:none}
 .primary{background:var(--accent);border-color:transparent;color:#101511}
 button:disabled{background:#2c3230;color:#98a29d;border-color:transparent;cursor:default;filter:none}
-.rule{display:flex;align-items:center;gap:12px;color:var(--secondary);font-size:13px;margin:18px 0}
-.rule::before,.rule::after{content:"";height:1px;background:var(--line);flex:1}
+#login{border-radius:10px;border-color:transparent;color:#121316;background:#f4be66}
+#account{color:#faf8f2}
+#accountLinks{display:flex;gap:14px;flex-wrap:wrap;font-size:14px;margin-bottom:18px}
+#accountLinks a{text-decoration:underline;text-underline-offset:3px}
+#check{margin-top:10px}
+#sessionHint{font-size:13px;margin:13px 0 0}
 .between{gap:8px;flex-wrap:wrap}
 #status{display:flex;align-items:center;gap:7px;font-size:13px;color:var(--secondary)}
 #status:before{content:"";width:7px;height:7px;border-radius:50%;background:#f6c380}
@@ -85,19 +89,20 @@ footer a{text-decoration:underline;text-underline-offset:3px}
 </div>
 <div class="grid">
 <section aria-labelledby="account"><h2 id="account">Gia account</h2>
-<p id="identity">Checking session…</p>
+<p id="identity" role="status">Checking session…</p>
 <div id="signIn" hidden>
-<a class="google" href="/auth/google" id="google"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M23 12.3c0-.8 0-1.5-.2-2.3H12v4.4h6.2a5.2 5.2 0 0 1-2.3 3.4l3.7 2.8C21.8 18.6 23 15.8 23 12.3Z"/><path fill="#34A853" d="M12 23.5c3 0 5.6-1 7.6-2.9l-3.7-2.8A7 7 0 0 1 5.5 14l-3.7 2.9A11.5 11.5 0 0 0 12 23.5Z"/><path fill="#FBBC05" d="M5.5 14a7 7 0 0 1 0-4L1.8 7.1a11 11 0 0 0 0 9.8Z"/><path fill="#EA4335" d="M12 5a6.6 6.6 0 0 1 4.6 1.8l3.3-3.2a11.6 11.6 0 0 0-18.1 3.5L5.5 10A7 7 0 0 1 12 5Z"/></svg>Continue with Google</a>
-<div class="rule">or</div>
-<form id="login" method="post" action="/auth/password">
-<label>Email<input type="email" id="email" autocomplete="username" required maxlength="320"></label>
-<label>Password<input id="password" type="password" autocomplete="current-password" required></label>
-<button id="enter">Sign in</button></form></div>
-<button id="logout" hidden>Sign out</button><p id="error" role="alert" hidden></p>
+<a class="action" href="/auth/login" id="login" rel="noopener noreferrer">Continue with Gia</a>
+<button id="check" hidden>Check sign-in</button></div>
+<div id="signedIn" hidden>
+<div id="accountLinks"><a href="https://account.gia.sh/" target="_blank" rel="noopener noreferrer">Manage account</a>
+<a id="switch" href="/auth/switch">Switch account</a></div>
+<button id="logout">Sign out of this console</button>
+</div>
+<p id="sessionHint" hidden></p><p id="error" role="alert" hidden></p>
 </section>
 <section aria-labelledby="request">
 <div class="between"><h2 id="request">Prompt</h2><span id="status" role="status">Checking endpoint</span></div>
-<form id="generate" method="post">
+<form id="generate" method="post" autocomplete="off">
 <label id="promptLabel"><span id="promptCaption">Describe the shot</span>
 <textarea id="prompt" required maxlength="4096" placeholder="A lighthouse beam sweeps across a dark reef. The camera follows a fishing boat through the mist."></textarea></label>
 <div class="between"><code id="api"></code><small id="size">0 / 4096 bytes</small></div>
@@ -161,12 +166,12 @@ if(wan){
  el('variant').onchange=chooseModel;el('count').oninput=duration;chooseModel();
 }
 el('run').textContent=text?'Encode prompt':'Render video';
-const post=(url,body,signal)=>fetch(url,{method:'POST',headers:{'Content-Type':'application/json',
+const post=(url,body,signal,headers={})=>fetch(url,{method:'POST',headers:{'Content-Type':'application/json',...headers,
  ...(url==='/fastwan'?{Accept:'application/x-ndjson'}:{})},body:JSON.stringify(body),redirect:'error',signal});
 let user=null,ready=false,busy=false,asset=null,active=null;
 // The gateway also verifies the job MAC against the active Gia subject.
 // Never persist credentials or a request body. In a restricted browser the
-// in-memory copy still allows a password sign-in to resume an expired session.
+// in-memory copy lets the original tab resume after a new-tab sign-in.
 const resumeKey='gia-longlive-v1';
 const validPoll=p=>typeof p==='string'&&/^[/]longlive[/]jobs[/][A-Za-z0-9_-]{4,150}[/][a-f0-9]{64}$/.test(p);
 let pending=null;
@@ -248,31 +253,58 @@ function sync(){
  el('run').textContent=resume?'Check existing job':text?'Encode prompt':'Render video';
  el('run').disabled=!user||busy||(!resume&&(!ready||!el('prompt').value.trim()||n>4096));
  el('run').formNoValidate=!!resume;
+ el('switch').hidden=busy;
+ if(!user){
+  const preserve=!!(pending||el('prompt').value);
+  el('login').target=preserve?'_blank':'_self';
+  message('sessionHint',preserve?'Gia opens in a new tab. Return here after signing in to keep your work.':'Use your Gia account or create one. You’ll return to '+title+'.');
+ }
  el('note').textContent=resume?'Checking this job does not submit a new render.':!ready?'Generation is unavailable until the endpoint is configured.':user?'Submitting a prompt uses RunPod GPU time. A cold start can take several minutes.':'Sign in to use this endpoint. Signing in uses no GPU time.';
 }
+let owner=null;
 function signed(u){
- user=u;el('signIn').hidden=!!u;el('logout').hidden=!u;
- el('identity').textContent=u?('Signed in · '+(u.email||u.name||'Gia account')):'Sign in with Gia Auth.';
+ if(u && owner && u.sub!==owner){
+  clear();el('prompt').value='';message('feedback');
+ }
+ user=u;
+ if(u)owner=u.sub;
+ el('signIn').hidden=!!u;el('signedIn').hidden=!u;
+ el('identity').textContent=u?(u.email||u.name||'Signed in'):'Sign in to '+title+'.';
+ if(u){
+  el('check').hidden=true;
+  message('sessionHint','Signing out here leaves your other Gia sessions open.');
+ }
  sync();
  const poll=resumePath();
  if(poll&&!busy)run(poll);
 }
 el('prompt').oninput=sync;
-el('google').href='/auth/google?returnTo='+encodeURIComponent(path);
-el('login').onsubmit=async e=>{
- e.preventDefault();message('error');el('enter').disabled=true;
+for(const id of ['login','switch'])el(id).href='/auth/'+id+'?returnTo='+encodeURIComponent(path);
+// Keep a draft and pending poll in memory when leaving the page would
+// discard work. Check the host cookie on return, without talking to the
+// new window or passing any credentials between tabs.
+el('login').onclick=()=>{if(el('login').target==='_blank')el('check').hidden=false};
+async function checkSession(){
+ if(el('check').disabled||busy)return;
+ el('check').disabled=true;
  try{
-  const r=await post('/auth/password',{email:el('email').value,password:el('password').value});
-  if(!r.ok){message('error',r.status===401?'Check your email and password.':r.status===429?'Too many attempts. Please wait.':'Sign-in is temporarily unavailable.');return}
-  const {user}=await r.json();if(!user)throw Error();signed(user);
- }catch{message('error','Unable to sign in. Try again.')}
- finally{el('password').value='';el('enter').disabled=false}
-};
+  const r=await fetch('/auth/me',{cache:'no-store',redirect:'error'});
+  if(!r.ok)throw Error();
+  const data=await r.json();
+  message('error');signed(data.user);
+  if(!user&&!el('check').hidden)message('error','Finish signing in with Gia, then check again.');
+ }catch{
+  signed(null);el('check').hidden=false;message('error','Could not check the current session. Try again.');
+ }finally{el('check').disabled=false}
+}
+el('check').onclick=checkSession;
+window.addEventListener('focus',()=>{if(!el('check').hidden)checkSession()});
+window.addEventListener('pageshow',e=>{if(e.persisted)checkSession()});
 el('logout').onclick=async()=>{
  el('logout').disabled=true;
  try{
   if(!(await post('/auth/logout',{})).ok)throw Error();
-  active?.abort();saveJob(null);clear();el('prompt').value='';el('email').value='';message('error');message('feedback');signed(null);
+  active?.abort();saveJob(null);clear();el('prompt').value='';owner=null;message('error');message('feedback');signed(null);
  }catch{message('error','Could not sign out. Try again.')}
  finally{el('logout').disabled=false}
 };
@@ -280,7 +312,7 @@ el('generate').onsubmit=e=>{
  e.preventDefault();if(!el('run').disabled)run(resumePath());
 };
 async function run(resume){
- const sub=user.sub;
+ const sub=user.sub,headers={'X-Gia-Expected-Subject':encodeURIComponent(sub)};
  busy=true;clear();sync();message('feedback',resume?'Checking your existing job…':text?'Encoding your prompt…':'Rendering your clip…');
  const controller=new AbortController(),signal=controller.signal;active=controller;
  const timeout=setTimeout(()=>controller.abort(),1000000);
@@ -288,14 +320,14 @@ async function run(resume){
  const body=text?{prompt,format}:{prompt,frames:Number(el(wan?'count':'frames').value),seed:Number(el('seed').value)};
  if(wan||h3)body.model=el('variant').value;
  try{
-  const check=poll=>fetch(poll,{signal,redirect:'error',cache:'no-store',mode:'same-origin'});
+  const check=poll=>fetch(poll,{signal,headers,redirect:'error',cache:'no-store',mode:'same-origin'});
   let r,started;
   if(resume){
    r=await check(resume);
   }else{
    const start=Date.now();
    do {
-    r=await post(path+'/prepare',body,signal);
+    r=await post(path+'/prepare',body,signal,headers);
     if(r.status!==202)break;
     message('feedback','Starting the GPU worker… '+Math.ceil((Date.now()-start)/1000)+' s');
     await new Promise(resolve=>setTimeout(resolve,3500));
@@ -304,7 +336,7 @@ async function run(resume){
    if(r.ok){
      message('feedback',text?'Encoding your prompt…':'Rendering your clip…');
      started=Date.now();
-     r=await post(path,body,signal);
+     r=await post(path,body,signal,headers);
    }
   }
   while(r.status===202){
@@ -317,6 +349,10 @@ async function run(resume){
    r=await check(poll);
   }
   if(signal.aborted||user?.sub!==sub)return;
+  if(r.status===409){
+   el('prompt').value='';signed(null);message('feedback');
+   message('error','Your Gia account changed in another tab. Sign in again to continue.');return
+  }
   if(r.status===401){signed(null);message('error','Session expired. Sign in again.');message('feedback');return}
   if(!r.ok){
    if(resumePath()&&(r.status===404||(r.status===502&&(await r.json().catch(()=>null))?.error==='render_failed')))saveJob(null);
@@ -340,7 +376,7 @@ async function run(resume){
  }
  finally{clearTimeout(timeout);busy=false;active=null;sync()}
 };
-fetch('/auth/me',{cache:'no-store'}).then(async r=>{if(!r.ok)throw Error();signed((await r.json()).user)}).catch(()=>{signed(null);message('error','Could not check the current session.')});
+checkSession();
 fetch('/health',{cache:'no-store'}).then(r=>r.json()).then(h=>{ready=h.endpoints?.[mode]===true;
  el('status').textContent=ready?'Configured':'Not configured';el('status').toggleAttribute('data-on',ready);sync()
 }).catch(()=>{el('status').textContent='Status unavailable';sync()});

@@ -99,7 +99,7 @@ test('invalid requests are rejected before forwarding, identity limits are retai
   assert.equal((await handleAuth(req('/auth/password',body(fakePassword)),env)).status,429);
   assert.equal(n,1);
 });
-test('Google binds the original allowed host route to PKCE and ignores callback redirect fields',async t=>{
+test('Gia binds the original allowed host route to PKCE and ignores callback redirect fields',async t=>{
   const enc='https://encoders.gialabs.sh',video='https://video.gialabs.sh';
   const settings={...env,GIA_ORIGIN:enc+','+video};
   let nonce;
@@ -108,7 +108,7 @@ test('Google binds the original allowed host route to PKCE and ignores callback 
     const form=new URLSearchParams(init.body);
     return Response.json({id_token:await sign({aud:form.get('client_id'),token_use:'id',nonce})});
   });
-  for (const [host,route,destination] of [
+  for (const entry of ['login','switch','google']) for (const [host,route,destination] of [
     [video,'/fastwan/embeddings','/fastwan/embeddings'],[enc,'/fastwan/embeddings','/'],[enc,'/longlive','/longlive'],
     [video,'/h3','/h3'],[video,'/ltx','/ltx'],[video,'/fastwan','/fastwan'],
     [video,'/longlive','/'],[enc,'/h3','/'],[enc,'https://example.org','/'],
@@ -117,10 +117,17 @@ test('Google binds the original allowed host route to PKCE and ignores callback 
   ]) {
     const query=new URLSearchParams();
     for(const value of [route].flat())query.append('returnTo',value);
-    const start=await handleAuth(new Request(host+'/auth/google?'+query),settings);
+    query.set('provider','other');query.set('prompt','none');query.set('scope','unexpected');
+    query.set('redirect_uri','https://example.org/');
+    const start=await handleAuth(new Request(host+'/auth/'+entry+'?'+query),settings);
     const oauth=new URL(start.headers.get('location')).searchParams;
     nonce=oauth.get('nonce');
     assert.equal(oauth.has('returnTo'),false);
+    assert.equal(oauth.get('provider'),entry==='google'?'google':null);
+    assert.equal(oauth.get('prompt'),entry==='login'?null:'select_account');
+    assert.equal(oauth.get('scope'),'openid profile email');
+    assert.equal(oauth.get('code_challenge_method'),'S256');
+    for(const key of ['nonce','state','code_challenge'])assert.match(oauth.get(key),/^[A-Za-z0-9_-]{43}$/);
     assert.equal(oauth.get('redirect_uri'),host+'/auth/callback');
     const cb=new URL(host+'/auth/callback');
     cb.search=new URLSearchParams({code:'test',state:oauth.get('state'),returnTo:'//example.org'});
@@ -128,4 +135,22 @@ test('Google binds the original allowed host route to PKCE and ignores callback 
     assert.equal(result.status,303);
     assert.equal(result.headers.get('location'),host+destination);
   }
+});
+
+test('cancelled browser sign-in offers a safe return without leaking callback fields', async()=>{
+  const origin='https://video.gialabs.sh',settings={...env,GIA_ORIGIN:origin};
+  const start=await handleAuth(new Request(origin+'/auth/login?returnTo=/fastwan'),settings);
+  const callback=origin+'/auth/callback?state=invalid&error=denied&code=private&returnTo=//evil.example';
+  const result=await handleAuth(new Request(callback,{headers:{cookie:cookie(start),accept:'text/html'}}),settings);
+  assert.equal(result.status,401);
+  assert.match(result.headers.get('cache-control'),/no-store/);
+  assert.match(result.headers.get('content-security-policy'),/default-src 'none'/);
+  assert.equal(result.headers.get('referrer-policy'),'no-referrer');
+  assert.match(result.headers.get('set-cookie'),/Max-Age=0/);
+  const html=await result.text();
+  assert.match(html,/href="\/fastwan"/);
+  assert.doesNotMatch(html,/evil|private|state=|code=/);
+  const api=await handleAuth(new Request(callback),settings);
+  assert.equal(api.status,401);
+  assert.deepEqual(await api.json(),{error:'authorization_failed'});
 });
